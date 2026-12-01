@@ -1,0 +1,24 @@
+# Perde icin MediaMTX ayarlari. OBS'den gelen WHIP yayinini alir, izleyiciye WebRTC ile aktarir.
+# HTTP uclari yalnizca 127.0.0.1'de dinler; disariya server.py uzerinden (yetki kontroluyle) acilir.
+logLevel: warn
+
+api: true
+apiAddress: 127.0.0.1:9997
+
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+webrtc: true
+webrtcAddress: 127.0.0.1:8889
+# Medya (ICE) portu: disariya acilmasi gereken tek port. UDP asil yol, TCP yedek.
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+# Sunucunun disaridan gorunen adresi PUBLIC_IP ortam degiskeniyle verilir
+# (server.py bunu MTX_WEBRTCADDITIONALHOSTS olarak aktarir).
+webrtcAdditionalHosts: []
+
+paths:
+  all_others:

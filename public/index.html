@@ -1,0 +1,800 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<title>Perde</title>
+<style>
+  :root { --bg: #000; --fg: #fff; --dim: #8c8c8c; --line: #2a2a2a; --field: #0c0c0c; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  [hidden] { display: none !important; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 7px 14px; white-space: nowrap; }
+  button:hover { border-color: var(--fg); }
+  button.solid { background: var(--fg); color: var(--bg); border-color: var(--fg); padding: 9px 20px; }
+  button.solid:hover { background: #d9d9d9; border-color: #d9d9d9; }
+  :focus-visible { outline: 1px solid var(--fg); outline-offset: 2px; }
+  input, select { background: var(--field); border: 1px solid var(--line); border-radius: 4px; padding: 7px 10px; min-width: 0; width: 100%; }
+  input[readonly] { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+  .dim { color: var(--dim); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--dim); margin-right: 8px; vertical-align: 1px; }
+  .dot.on { background: var(--fg); border-color: var(--fg); }
+  .stats { font-variant-numeric: tabular-nums; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ---------- Yayıncı ---------- */
+  .host { max-width: 860px; margin: 0 auto; padding: 20px 16px 48px; }
+  .host header { display: flex; align-items: baseline; gap: 20px; margin-bottom: 20px; }
+  .host header b { font-weight: 600; }
+  .host header .dim { flex: 1; }
+  nav { display: flex; gap: 18px; }
+  nav button { border: 0; padding: 0; color: var(--dim); border-radius: 0; }
+  nav button:hover { color: var(--fg); }
+  nav button[aria-selected="true"] { color: var(--fg); }
+  .stage { position: relative; aspect-ratio: 16 / 9; background: #000; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .center { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 16px; }
+  .bar { display: flex; align-items: center; gap: 14px; min-height: 34px; margin-top: 10px; }
+  .bar .stats { flex: 1; }
+  .block { margin-top: 28px; display: grid; gap: 8px; }
+  .inline { display: flex; gap: 8px; }
+  .inline input { flex: 1; }
+  .inline button { min-width: 88px; }
+  h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+  .rows { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px 14px; align-items: center; }
+  .rows > span { color: var(--dim); }
+  .section { padding: 24px 0; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+  .section:first-child { border-top: 0; padding-top: 4px; }
+  p { margin: 0; }
+  @media (max-width: 560px) { .rows { grid-template-columns: 1fr; gap: 4px; } .rows > span { margin-top: 8px; } }
+
+  /* ---------- İzleyici ---------- */
+  .viewer { position: fixed; inset: 0; background: #000; overflow: hidden; }
+  .viewer video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  .viewer.idle { cursor: none; }
+  .viewer .center { color: var(--dim); pointer-events: none; }
+  .unmute { position: absolute; inset: 0; margin: auto; width: 72px; height: 72px; border-radius: 50%; padding: 0; background: var(--fg); color: var(--bg); border: 0; display: grid; place-items: center; }
+  .unmute:hover { background: #d9d9d9; }
+  .unmute svg { width: 28px; height: 28px; }
+  .controls { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; background: rgb(0 0 0 / .7);
+    padding: 8px max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); transition: opacity .2s; }
+  .viewer.idle .controls { opacity: 0; pointer-events: none; }
+  .controls .live { margin: 0 auto 0 4px; white-space: nowrap; }
+  .controls .stats { flex: 1; font-size: 12.5px; margin-left: 12px; }
+  .controls button { border: 0; padding: 6px; display: grid; place-items: center; }
+  .controls button:hover { background: rgb(255 255 255 / .12); }
+  svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+  input[type=range] { width: 90px; padding: 0; border: 0; background: none; accent-color: #fff; }
+  @media (max-width: 480px) { input[type=range] { display: none; } }
+</style>
+</head>
+<body>
+
+<!-- Yayıncı -->
+<main class="host" id="host" hidden>
+  <header>
+    <b>Perde</b>
+    <span class="dim" id="hSignal">Bağlanıyor</span>
+    <nav role="tablist">
+      <button role="tab" id="tabLive" aria-selected="true" aria-controls="viewLive">Yayın</button>
+      <button role="tab" id="tabSettings" aria-selected="false" aria-controls="viewSettings">Ayarlar</button>
+    </nav>
+  </header>
+
+  <!-- Yayın -->
+  <div id="viewLive" role="tabpanel">
+    <div class="stage">
+      <video id="preview" muted playsinline autoplay></video>
+      <div class="center" id="hEmpty">
+        <button class="solid" id="startBtn">Ekranı paylaş</button>
+        <p class="dim" id="hObsNote" hidden>OBS yayında</p>
+        <p class="dim" id="hUnsupported" hidden>Bu tarayıcı ekran paylaşamıyor. Bilgisayarda Chrome ya da Edge kullan, ya da OBS ile yayınla.</p>
+      </div>
+    </div>
+    <div class="bar">
+      <span><i class="dot" id="hDot"></i><span id="hState">Kapalı</span></span>
+      <span class="stats" id="hStats"></span>
+      <button id="stopBtn" hidden>Bitir</button>
+    </div>
+
+    <div class="block">
+      <label class="dim" for="link">İzleme linki</label>
+      <div class="inline"><input id="link" readonly spellcheck="false"><button data-copy="link">Kopyala</button></div>
+      <p class="dim" id="hViewers">Kimse bağlı değil</p>
+      <p class="dim" id="noAudio" hidden>Ses gitmiyor. Paylaşım penceresinde ses kutusunu işaretleyip yeniden başlat.</p>
+      <p class="dim" id="localWarn" hidden>Bu adres yalnızca bu bilgisayarda açılır.</p>
+    </div>
+  </div>
+
+  <!-- Ayarlar -->
+  <div id="viewSettings" role="tabpanel" hidden>
+    <section class="section">
+      <h2>OBS</h2>
+      <p class="dim" id="obsOff">Bu sunucuda OBS girişi kapalı.</p>
+      <div id="obsCard" hidden>
+        <div class="rows">
+          <span>Hizmet</span><div>WHIP</div>
+          <span>Sunucu</span><div class="inline"><input id="obsUrl" readonly spellcheck="false"><button data-copy="obsUrl">Kopyala</button></div>
+          <span>Bearer Token</span><div class="inline"><input id="obsKey" type="password" readonly spellcheck="false" autocomplete="off"><button data-copy="obsKey">Kopyala</button></div>
+          <span>Durum</span><div><i class="dot" id="obsDot"></i><span id="obsState">Bağlı değil</span></div>
+        </div>
+        <p class="dim" style="margin-top:14px">OBS → Ayarlar → Yayın bölümüne yapıştır. Çıkış ayarı: H.264, CBR, anahtar kare aralığı 1 sn, B-frame 0.</p>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Tarayıcıdan paylaşım</h2>
+      <div class="rows">
+        <label class="dim" for="sRes">Çözünürlük</label>
+        <select id="sRes"><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option><option value="0">Kaynak</option></select>
+        <label class="dim" for="sFps">Kare hızı</label>
+        <select id="sFps"><option value="30">30 fps</option><option value="60">60 fps</option></select>
+        <label class="dim" for="sRate">Bit hızı sınırı</label>
+        <select id="sRate"><option value="2.5">2,5 Mbps</option><option value="5">5 Mbps</option><option value="8">8 Mbps</option><option value="12">12 Mbps</option><option value="20">20 Mbps</option></select>
+        <label class="dim" for="sMode">Öncelik</label>
+        <select id="sMode"><option value="motion">Akıcılık (film, oyun)</option><option value="detail">Netlik (yazı)</option></select>
+        <label class="dim" for="sCodec">Codec</label>
+        <select id="sCodec"><option value="auto">Otomatik</option></select>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>Link</h2>
+      <p class="dim">Yenilersen eski izleme linki ile OBS sunucu adresi ve token geçersiz olur.</p>
+      <div><button id="rotateBtn">Linki yenile</button></div>
+    </section>
+  </div>
+</main>
+
+<!-- İzleyici -->
+<main class="viewer" id="viewer" hidden>
+  <video id="screen" playsinline autoplay></video>
+  <div class="center" id="vMsg"></div>
+  <button class="unmute" id="unmuteBtn" hidden aria-label="Sesi aç">
+    <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>
+  </button>
+  <div class="controls" id="vControls" hidden>
+    <span class="live"><i class="dot on"></i>Canlı</span>
+    <span class="stats" id="vStats"></span>
+    <button id="muteBtn" aria-label="Ses">
+      <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path id="muteWaves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path id="muteCross" d="m16 9 5 6M21 9l-5 6" style="display:none"/></svg>
+    </button>
+    <input type="range" id="vol" min="0" max="1" step="0.01" value="1" aria-label="Ses düzeyi">
+    <button id="fsBtn" aria-label="Tam ekran">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+    </button>
+  </div>
+</main>
+
+<script>
+(() => {
+'use strict';
+
+const $ = id => document.getElementById(id);
+const ROOM = location.hash.slice(1).trim();
+const TEST = new URLSearchParams(location.search).has('test');
+let ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+/* ---------- ortak yardımcılar ---------- */
+
+function rid(bytes) {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function save(k, v) { try { localStorage.setItem(k, v); } catch {} return v; }
+
+// Sinyal kanalı: koparsa kendiliğinden yeniden bağlanır.
+function signal(joinMsg, onMsg, onState) {
+  let ws = null, dead = false, tries = 0, timer = 0;
+  function open() {
+    const me = ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    me.onopen = () => { tries = 0; me.send(JSON.stringify(joinMsg)); };
+    me.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (me === ws && !dead) onMsg(m);
+    };
+    me.onclose = e => {
+      if (dead || me !== ws) return;
+      if (e.code === 4001 || e.code === 4002 || e.code === 4000) {
+        dead = true;
+        onState(e.code === 4002 ? 'full' : e.code === 4001 ? 'replaced' : 'rejected');
+        return;
+      }
+      onState('closed');
+      timer = setTimeout(open, Math.min(8000, 400 * 2 ** tries++));
+    };
+  }
+  open();
+  return {
+    send(m) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); },
+    close() { dead = true; clearTimeout(timer); if (ws) ws.close(); },
+  };
+}
+
+// Opus: stereo + yüksek bit hızı (film/müzik için). Varsayılan mono ve düşük bit hızıdır.
+function tuneOpus(sdp) {
+  const m = sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i);
+  if (!m) return sdp;
+  const re = new RegExp('a=fmtp:' + m[1] + ' (.*)');
+  const params = new Map();
+  const cur = sdp.match(re);
+  if (cur) for (const part of cur[1].split(';')) {
+    const [k, v] = part.trim().split('=');
+    if (k) params.set(k, v === undefined ? '' : v);
+  }
+  params.set('stereo', '1'); params.set('sprop-stereo', '1');
+  params.set('maxaveragebitrate', '256000'); params.set('useinbandfec', '1');
+  const line = 'a=fmtp:' + m[1] + ' ' + [...params].map(([k, v]) => v === '' ? k : k + '=' + v).join(';');
+  return cur ? sdp.replace(re, line) : sdp.replace(m[0], m[0] + '\r\n' + line);
+}
+
+// Video: ilk saniyelerde bulanık başlamasın diye başlangıç bit hızını yükselt (varsayılan ~300 kbps).
+function boostStart(sdp, kbps) {
+  const add = 'x-google-start-bitrate=' + Math.round(kbps);
+  const done = new Set();
+  for (const m of sdp.matchAll(/a=rtpmap:(\d+) (?:H264|VP8|VP9|AV1|H265)\/90000/gi)) {
+    const pt = m[1];
+    if (done.has(pt)) continue;
+    done.add(pt);
+    const re = new RegExp('a=fmtp:' + pt + ' (.*)');
+    sdp = re.test(sdp) ? sdp.replace(re, (line) => line + ';' + add) : sdp.replace(m[0], m[0] + '\r\na=fmtp:' + pt + ' ' + add);
+  }
+  return sdp;
+}
+
+async function sample(pc, type) {
+  let report;
+  try { report = await pc.getStats(); } catch { return null; }
+  const out = { t: performance.now(), rtp: null, rtt: null, relay: false };
+  let pair = null;
+  report.forEach(s => {
+    if (s.type === type && s.kind === 'video') out.rtp = s;
+    if (s.type === 'transport' && s.selectedCandidatePairId) pair = report.get(s.selectedCandidatePairId) || pair;
+  });
+  if (!pair) report.forEach(s => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+  if (pair) {
+    if (typeof pair.currentRoundTripTime === 'number') out.rtt = pair.currentRoundTripTime * 1000;
+    const l = report.get(pair.localCandidateId), r = report.get(pair.remoteCandidateId);
+    out.relay = !!((l && l.candidateType === 'relay') || (r && r.candidateType === 'relay'));
+  }
+  return out;
+}
+
+function mbps(cur, prev, field) {
+  if (!prev || !prev.rtp || !cur.rtp) return null;
+  const dt = (cur.t - prev.t) / 1000, bytes = cur.rtp[field] - prev.rtp[field];
+  return dt > 0 && bytes >= 0 ? bytes * 8 / dt / 1e6 : null;
+}
+
+/* ================= YAYINCI ================= */
+
+function runHost() {
+  $('host').hidden = false;
+  const preview = $('preview');
+  const sel = { res: $('sRes'), fps: $('sFps'), rate: $('sRate'), mode: $('sMode'), codec: $('sCodec') };
+  const DEFAULTS = { res: '1080', fps: '60', rate: '8', mode: 'motion', codec: 'H264' };
+
+  let key = load('perde.key') || save('perde.key', rid(24));
+  let sig = null, stream = null, seq = 0, statTimer = 0, lastStat = null, obsLive = false;
+  const viewers = new Set();   // sinyal sunucusuna bağlı izleyiciler
+  const peers = new Map();     // id -> { pc, sid, q }
+
+  /* --- sekmeler --- */
+  function showTab(name) {
+    for (const [tab, view] of [['tabLive', 'viewLive'], ['tabSettings', 'viewSettings']]) {
+      const on = tab === name;
+      $(tab).setAttribute('aria-selected', on);
+      $(view).hidden = !on;
+    }
+  }
+  $('tabLive').onclick = () => showTab('tabLive');
+  $('tabSettings').onclick = () => showTab('tabSettings');
+
+  /* --- ayarlar --- */
+  const canShare = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) || TEST;
+  $('hUnsupported').hidden = canShare;
+
+  try {
+    const names = new Set(RTCRtpSender.getCapabilities('video').codecs.map(c => c.mimeType.split('/')[1].toUpperCase()));
+    for (const n of ['H264', 'VP9', 'AV1', 'VP8']) if (names.has(n)) sel.codec.add(new Option(n === 'H264' ? 'H.264' : n, n));
+  } catch {}
+
+  let saved = {};
+  try { saved = JSON.parse(load('perde.cfg') || '{}') || {}; } catch {}
+  for (const k in sel) {
+    const want = String(saved[k] ?? DEFAULTS[k]);
+    sel[k].value = [...sel[k].options].some(o => o.value === want) ? want : sel[k].options[0].value;
+  }
+  const cfg = () => ({ res: +sel.res.value, fps: +sel.fps.value, rate: +sel.rate.value, mode: sel.mode.value, codec: sel.codec.value });
+
+  for (const k in sel) sel[k].onchange = async () => {
+    const c = cfg();
+    save('perde.cfg', JSON.stringify({ res: sel.res.value, fps: sel.fps.value, rate: sel.rate.value, mode: sel.mode.value, codec: sel.codec.value }));
+    if (!stream) return;
+    if (k === 'codec') { callAll(); return; }   // codec değişimi yeniden anlaşma ister
+    await shapeTrack(c);
+    for (const p of peers.values()) tuneSenders(p.pc);
+  };
+
+  function videoConstraints(c) {
+    const v = { frameRate: { ideal: c.fps, max: c.fps } };
+    if (c.res) v.height = { max: c.res };
+    return v;
+  }
+  async function shapeTrack(c) {
+    const vt = stream && stream.getVideoTracks()[0];
+    if (!vt) return;
+    vt.contentHint = c.mode;
+    if (!TEST) try { await vt.applyConstraints(videoConstraints(c)); } catch (e) { console.warn('applyConstraints', e); }
+  }
+
+  async function tuneSenders(pc) {
+    const c = cfg();
+    for (const sender of pc.getSenders()) {
+      if (!sender.track) continue;
+      const p = sender.getParameters();
+      if (!p.encodings || !p.encodings.length) continue;
+      if (sender.track.kind === 'video') {
+        p.encodings[0].maxBitrate = Math.round(c.rate * 1e6);
+        p.encodings[0].maxFramerate = c.fps;
+        p.degradationPreference = c.mode === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
+      } else {
+        p.encodings[0].maxBitrate = 256000;
+      }
+      try { await sender.setParameters(p); } catch (e) { console.warn('setParameters', e); }
+    }
+  }
+
+  function preferCodec(transceiver, name) {
+    if (name === 'auto' || !transceiver.setCodecPreferences) return;
+    const want = 'video/' + name.toLowerCase();
+    for (const side of [RTCRtpReceiver, RTCRtpSender]) {
+      try {
+        const codecs = side.getCapabilities('video').codecs.slice();
+        if (!codecs.some(c => c.mimeType.toLowerCase() === want)) continue;
+        codecs.sort((a, b) => (b.mimeType.toLowerCase() === want) - (a.mimeType.toLowerCase() === want));
+        transceiver.setCodecPreferences(codecs);
+        return;
+      } catch (e) { console.warn('setCodecPreferences', e); }
+    }
+  }
+
+  /* --- eşler --- */
+  function dropPeer(id, sayBye) {
+    const p = peers.get(id);
+    if (!p) return;
+    peers.delete(id);
+    if (sayBye) sig.send({ type: 'signal', to: id, data: { bye: true } });
+    p.pc.onconnectionstatechange = p.pc.onicecandidate = null;
+    p.pc.close();
+  }
+
+  function callViewer(id) {
+    dropPeer(id, false);
+    if (!stream || !viewers.has(id)) return;
+    const pc = new RTCPeerConnection({ iceServers: ICE });
+    const peer = { pc, sid: ++seq, q: Promise.resolve() };
+    peers.set(id, peer);
+    const c = cfg();
+    for (const track of stream.getTracks()) {
+      const tr = pc.addTransceiver(track, { direction: 'sendonly', streams: [stream] });
+      if (track.kind === 'video') preferCodec(tr, c.codec);
+    }
+    pc.onicecandidate = e => { if (e.candidate) sig.send({ type: 'signal', to: id, data: { sid: peer.sid, candidate: e.candidate } }); };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') tuneSenders(pc);
+      if (pc.connectionState === 'failed' && peers.get(id) === peer) dropPeer(id, false);  // izleyici isterse yeniden arar
+      render();
+    };
+    peer.q = peer.q.then(async () => {
+      await pc.setLocalDescription(await pc.createOffer());
+      await tuneSenders(pc);
+      sig.send({ type: 'signal', to: id, data: { sid: peer.sid, description: pc.localDescription } });
+    }).catch(e => console.warn('offer', e));
+    render();
+  }
+  function callAll() { for (const id of viewers) callViewer(id); }
+
+  function onViewerSignal(id, data) {
+    if (!data || typeof data !== 'object') return;
+    if (data.recall) {
+      if (stream) callViewer(id); else sig.send({ type: 'signal', to: id, data: { bye: true } });
+      return;
+    }
+    const peer = peers.get(id);
+    if (!peer || data.sid !== peer.sid) return;
+    peer.q = peer.q.then(async () => {
+      if (data.description) {
+        const sdp = tuneOpus(String(data.description.sdp));
+        const startKbps = Math.min(cfg().rate * 500, 3000);
+        try { await peer.pc.setRemoteDescription({ type: 'answer', sdp: boostStart(sdp, startKbps) }); }
+        catch (e) { console.warn('boostStart', e); await peer.pc.setRemoteDescription({ type: 'answer', sdp }); }
+      }
+      else if (data.candidate) await peer.pc.addIceCandidate(data.candidate);
+    }).catch(e => console.warn('signal', e));
+  }
+
+  /* --- yayın --- */
+  function fakeStream() {
+    const cv = document.createElement('canvas'); cv.width = 1280; cv.height = 720;
+    const g = cv.getContext('2d'); let n = 0;
+    const iv = setInterval(() => {
+      g.fillStyle = '#111'; g.fillRect(0, 0, 1280, 720);
+      g.fillStyle = '#fff'; g.font = '600 96px system-ui'; g.fillText('TEST ' + (n++), 90, 400);
+    }, 33);
+    const ms = cv.captureStream(30);
+    ms.getVideoTracks()[0].addEventListener('ended', () => clearInterval(iv));
+    try {
+      const ac = new AudioContext(), osc = ac.createOscillator(), gain = ac.createGain(), dest = ac.createMediaStreamDestination();
+      gain.gain.value = 0.02; osc.connect(gain).connect(dest); osc.start();
+      ms.addTrack(dest.stream.getAudioTracks()[0]);
+    } catch {}
+    return ms;
+  }
+
+  async function startShare() {
+    const c = cfg();
+    let ms;
+    try {
+      ms = TEST ? fakeStream() : await navigator.mediaDevices.getDisplayMedia({
+        video: videoConstraints(c),
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 },
+        systemAudio: 'include', surfaceSwitching: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
+      });
+    } catch (e) {
+      if (e && e.name !== 'NotAllowedError' && e.name !== 'AbortError') alert('Ekran paylaşımı başlatılamadı: ' + (e.message || e.name));
+      return;
+    }
+    stream = ms;
+    const vt = ms.getVideoTracks()[0];
+    vt.contentHint = c.mode;
+    vt.addEventListener('ended', stopShare);   // tarayıcının "Paylaşımı durdur" düğmesi
+    preview.srcObject = ms;
+    $('noAudio').hidden = ms.getAudioTracks().length > 0;
+    callAll();
+    lastStat = null;
+    statTimer = setInterval(hostStats, 1000);
+    render();
+  }
+
+  function stopShare() {
+    if (!stream) return;
+    clearInterval(statTimer);
+    for (const id of [...peers.keys()]) dropPeer(id, true);
+    for (const t of stream.getTracks()) t.stop();
+    stream = null; preview.srcObject = null;
+    $('noAudio').hidden = true;
+    render();
+  }
+
+  async function hostStats() {
+    const peer = [...peers.values()].find(p => p.pc.connectionState === 'connected');
+    if (!peer) { lastStat = null; $('hStats').textContent = ''; return; }
+    const cur = await sample(peer.pc, 'outbound-rtp');
+    if (!cur || !cur.rtp || !stream) return;
+    const prev = lastStat && lastStat.pc === peer.pc ? lastStat.s : null;
+    lastStat = { pc: peer.pc, s: cur };
+    const parts = [];
+    if (cur.rtp.frameWidth) parts.push(cur.rtp.frameWidth + '×' + cur.rtp.frameHeight);
+    if (cur.rtp.framesPerSecond != null) parts.push(Math.round(cur.rtp.framesPerSecond) + ' fps');
+    const rate = mbps(cur, prev, 'bytesSent');
+    if (rate != null) parts.push(rate.toFixed(1) + ' Mbps');
+    if (cur.rtt != null) parts.push(Math.round(cur.rtt) + ' ms');
+    if (cur.relay) parts.push('aktarmalı');
+    const lim = cur.rtp.qualityLimitationReason;
+    if (lim === 'cpu') parts.push('işlemci sınırında');
+    else if (lim === 'bandwidth') parts.push('bant genişliği sınırında');
+    $('hStats').textContent = parts.join(' · ');
+  }
+
+  function render() {
+    const live = !!stream || obsLive;
+    $('hDot').classList.toggle('on', live);
+    $('hState').textContent = stream ? 'Canlı' : obsLive ? 'Canlı · OBS' : 'Kapalı';
+    $('stopBtn').hidden = !stream;
+    $('hEmpty').hidden = !!stream;
+    $('startBtn').hidden = obsLive || !canShare;
+    $('hObsNote').hidden = !obsLive;
+    if (!stream) $('hStats').textContent = '';
+    $('obsDot').classList.toggle('on', obsLive);
+    $('obsState').textContent = obsLive ? 'Yayında' : 'Bağlı değil';
+
+    const n = viewers.size;
+    const connected = [...peers.values()].filter(p => p.pc.connectionState === 'connected').length;
+    let text = 'Kimse bağlı değil';
+    if (n && stream) text = connected ? connected + ' kişi izliyor' : 'Bağlanıyor';
+    else if (n && obsLive) text = n + ' kişi izliyor';
+    else if (n) text = n + ' kişi bekliyor';
+    $('hViewers').textContent = text;
+  }
+
+  /* --- sinyal --- */
+  function connect() {
+    if (sig) sig.close();
+    viewers.clear();
+    for (const id of [...peers.keys()]) dropPeer(id, false);
+    $('link').value = '';
+    sig = signal({ type: 'join', role: 'host', key }, m => {
+      if (m.type === 'welcome') {
+        if (Array.isArray(m.ice)) ICE = m.ice;
+        $('hSignal').textContent = '';
+        $('link').value = location.origin + '/#' + m.room;
+        $('obsCard').hidden = !m.whip; $('obsOff').hidden = !!m.whip;
+        $('obsUrl').value = location.origin + '/live/' + m.room + '/whip';
+        $('obsKey').value = key;
+        obsLive = !!m.obs;
+        viewers.clear();
+        for (const id of m.viewers || []) viewers.add(id);
+        for (const id of [...peers.keys()]) if (!viewers.has(id)) dropPeer(id, false);
+        for (const id of viewers) { const p = peers.get(id); if (!p || p.pc.connectionState !== 'connected') callViewer(id); }
+      } else if (m.type === 'viewer-joined') { viewers.add(m.id); callViewer(m.id); }
+      else if (m.type === 'viewer-left') { viewers.delete(m.id); dropPeer(m.id, false); }
+      else if (m.type === 'signal') onViewerSignal(m.from, m.data);
+      else if (m.type === 'obs') obsLive = !!m.live;
+      render();
+    }, state => {
+      $('hSignal').textContent = state === 'replaced' ? 'Başka bir sekmede açık' : state === 'rejected' ? 'Sunucu reddetti' : 'Yeniden bağlanıyor';
+    });
+  }
+
+  $('startBtn').onclick = startShare;
+  $('stopBtn').onclick = stopShare;
+  for (const id of ['link', 'obsUrl']) $(id).onfocus = e => e.target.select();
+  for (const btn of document.querySelectorAll('[data-copy]')) btn.onclick = async () => {
+    const v = $(btn.dataset.copy).value; if (!v) return;
+    try { await navigator.clipboard.writeText(v); }
+    catch {
+      const t = document.createElement('textarea'); t.value = v; document.body.append(t); t.select();
+      try { document.execCommand('copy'); } catch {}
+      t.remove();
+    }
+    btn.textContent = 'Kopyalandı'; setTimeout(() => btn.textContent = 'Kopyala', 1400);
+  };
+  $('rotateBtn').onclick = () => {
+    if (!confirm('Eski izleme linki ile OBS sunucu adresi ve token geçersiz olacak, izleyenlerin bağlantısı kopacak. Devam edilsin mi?')) return;
+    for (const id of [...peers.keys()]) dropPeer(id, true);
+    key = save('perde.key', rid(24));
+    connect();
+    render();
+  };
+  if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) $('localWarn').hidden = false;
+
+  render();
+  connect();
+}
+
+/* ================= İZLEYİCİ ================= */
+
+function runViewer() {
+  const root = $('viewer'), video = $('screen');
+  root.hidden = false;
+  const myId = rid(9);
+  let sig = null, pc = null, sid = null, q = Promise.resolve();
+  let welcomed = false, hostHere = false, statTimer = 0, prevStat = null, idleTimer = 0, state = 'waiting';
+  // mode: görüntü hangi yoldan geliyor — 'p2p' (tarayıcı paylaşımı) ya da 'whep' (OBS, sunucu üzerinden)
+  let mode = null, obsLive = false, whepUrl = null, whepTimer = 0;
+
+  const TEXT = { waiting: 'Yayın bekleniyor', connecting: 'Bağlanıyor', offline: 'Bağlantı koptu', full: 'Oda dolu', invalid: 'Link geçersiz' };
+  function setState(s) {
+    state = s;
+    const live = s === 'live';
+    $('vMsg').hidden = live;
+    $('vMsg').textContent = TEXT[s] || '';
+    $('vControls').hidden = !live;
+    if (!live) { $('unmuteBtn').hidden = true; root.classList.remove('idle'); }
+  }
+
+  function resetPc() {
+    clearInterval(statTimer); prevStat = null;
+    clearTimeout(whepTimer);
+    if (pc) { pc.ontrack = pc.onicecandidate = pc.onconnectionstatechange = null; pc.close(); pc = null; }
+    if (whepUrl) { fetch(whepUrl, { method: 'DELETE', keepalive: true }).catch(() => {}); whepUrl = null; }
+    sid = null; mode = null;
+    video.srcObject = null;
+  }
+  function idle() { resetPc(); setState('waiting'); tryWhep(); }
+
+  async function play() {
+    try { await video.play(); $('unmuteBtn').hidden = video.muted ? state !== 'live' : true; }
+    catch {
+      // Tarayıcı sesli otomatik oynatmayı engelledi: sessiz başlat, tek dokunuşla ses açılır.
+      video.muted = true; renderMute();
+      try { await video.play(); } catch {}
+      $('unmuteBtn').hidden = state !== 'live';
+    }
+  }
+
+  // İki yol için ortak: gelen görüntüyü ekrana bağla, bağlantı durumunu izle.
+  function wire(mine, onFailed) {
+    mine.ontrack = e => {
+      // Olabilecek en küçük tampon: akıcılıktan önce anlıklık.
+      try { if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0; } catch {}
+      try { if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0; } catch {}
+      const ms = e.streams[0] || new MediaStream([e.track]);
+      if (video.srcObject !== ms) { video.srcObject = ms; play(); }
+    };
+    mine.onconnectionstatechange = () => {
+      const cs = mine.connectionState;
+      if (cs === 'connected') {
+        setState('live'); wake();
+        $('unmuteBtn').hidden = !video.muted;
+        clearInterval(statTimer); statTimer = setInterval(viewerStats, 1000);
+      }
+      else if (cs === 'failed' || cs === 'closed') onFailed();
+    };
+  }
+
+  /* --- OBS yayını (WHEP) --- */
+  function tryWhep() {
+    clearTimeout(whepTimer);
+    if (!obsLive || pc || state === 'full' || state === 'invalid') return;
+    startWhep().catch(e => { console.warn('whep', e); retryWhep(); });
+  }
+  function retryWhep() {
+    if (mode === 'whep') { resetPc(); setState(obsLive ? 'connecting' : 'waiting'); }
+    clearTimeout(whepTimer);
+    if (obsLive) whepTimer = setTimeout(tryWhep, 1500);
+  }
+  async function startWhep() {
+    mode = 'whep';
+    const mine = pc = new RTCPeerConnection({ iceServers: ICE });
+    setState('connecting');
+    wire(mine, retryWhep);
+    mine.addTransceiver('video', { direction: 'recvonly' });
+    mine.addTransceiver('audio', { direction: 'recvonly' });
+    const offer = await mine.createOffer();
+    try { await mine.setLocalDescription({ type: 'offer', sdp: tuneOpus(offer.sdp) }); }
+    catch { await mine.setLocalDescription(offer); }
+    await new Promise(done => {
+      if (mine.iceGatheringState === 'complete') return done();
+      const t = setTimeout(done, 1200);
+      mine.addEventListener('icegatheringstatechange', () => { if (mine.iceGatheringState === 'complete') { clearTimeout(t); done(); } });
+    });
+    if (pc !== mine) return;
+    const res = await fetch('/live/' + encodeURIComponent(ROOM) + '/whep', {
+      method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: mine.localDescription.sdp,
+    });
+    const location = res.headers.get('Location');
+    if (pc !== mine) { if (location) fetch(location, { method: 'DELETE', keepalive: true }).catch(() => {}); return; }
+    if (res.status !== 201) throw new Error('WHEP ' + res.status);
+    whepUrl = location;
+    await mine.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+  }
+
+  /* --- tarayıcı paylaşımı (P2P) --- */
+  function onSignal(data) {
+    if (!data || typeof data !== 'object') return;
+    if (data.bye) { if (mode !== 'whep') idle(); return; }
+    if (data.description) {
+      resetPc();
+      sid = data.sid; mode = 'p2p';
+      const mine = pc = new RTCPeerConnection({ iceServers: ICE });
+      const mySid = sid;
+      setState('connecting');
+      wire(mine, () => {
+        resetPc();
+        if (hostHere) { setState('connecting'); sig.send({ type: 'signal', data: { recall: true } }); }
+        else { setState('waiting'); tryWhep(); }
+      });
+      mine.onicecandidate = e => { if (e.candidate) sig.send({ type: 'signal', data: { sid: mySid, candidate: e.candidate } }); };
+      q = q.then(async () => {
+        await mine.setRemoteDescription(data.description);
+        const answer = await mine.createAnswer();
+        try { await mine.setLocalDescription({ type: 'answer', sdp: tuneOpus(answer.sdp) }); }
+        catch { await mine.setLocalDescription(answer); }
+        sig.send({ type: 'signal', data: { sid: mySid, description: mine.localDescription } });
+      }).catch(e => console.warn('answer', e));
+    } else if (data.candidate && pc && data.sid === sid) {
+      const mine = pc;
+      q = q.then(() => mine.addIceCandidate(data.candidate)).catch(e => console.warn('candidate', e));
+    }
+  }
+
+  async function viewerStats() {
+    if (!pc || $('vStats').hidden) return;
+    const cur = await sample(pc, 'inbound-rtp');
+    if (!cur || !cur.rtp) return;
+    const parts = [], r = cur.rtp, p = prevStat && prevStat.rtp;
+    if (r.frameWidth) parts.push(r.frameWidth + '×' + r.frameHeight);
+    if (r.framesPerSecond != null) parts.push(Math.round(r.framesPerSecond) + ' fps');
+    const rate = mbps(cur, prevStat, 'bytesReceived');
+    if (rate != null) parts.push(rate.toFixed(1) + ' Mbps');
+    let buf = null;
+    if (p && r.jitterBufferEmittedCount > p.jitterBufferEmittedCount)
+      buf = (r.jitterBufferDelay - p.jitterBufferDelay) / (r.jitterBufferEmittedCount - p.jitterBufferEmittedCount) * 1000;
+    if (cur.rtt != null && buf != null) parts.push('ağ + tampon ≈ ' + Math.round(cur.rtt / 2 + buf) + ' ms');
+    else if (cur.rtt != null) parts.push(Math.round(cur.rtt) + ' ms');
+    if (cur.relay) parts.push('aktarmalı');
+    prevStat = cur;
+    $('vStats').textContent = parts.join(' · ');
+  }
+
+  function start() {
+    setState('waiting');
+    sig = signal({ type: 'join', role: 'viewer', room: ROOM, id: myId }, m => {
+      if (m.type === 'welcome') {
+        if (Array.isArray(m.ice)) ICE = m.ice;
+        hostHere = !!m.host;
+        const connected = pc && pc.connectionState === 'connected';
+        if (!connected && state !== 'connecting') setState('waiting');
+        // Sinyal kopup geri geldiyse ve görüntü yoksa yayıncıdan yeniden aramasını iste.
+        if (welcomed && !connected && hostHere && mode !== 'whep') sig.send({ type: 'signal', data: { recall: true } });
+        welcomed = true;
+        obsLive = !!m.obs;
+        if (!obsLive && mode === 'whep') idle(); else tryWhep();
+      } else if (m.type === 'signal') onSignal(m.data);
+      else if (m.type === 'obs') {
+        obsLive = !!m.live;
+        if (obsLive) tryWhep(); else if (mode === 'whep') idle();
+      }
+      else if (m.type === 'host-joined') hostHere = true;
+      else if (m.type === 'host-left') {
+        hostHere = false;
+        if (mode !== 'whep' && !(pc && pc.connectionState === 'connected')) idle();
+      }
+    }, s => {
+      if (s === 'full') { resetPc(); setState('full'); }
+      else if (s === 'rejected') { resetPc(); setState('invalid'); }
+      else if (s === 'closed' && !(pc && pc.connectionState === 'connected')) setState('offline');
+    });
+  }
+
+  /* --- kontroller --- */
+  function renderMute() {
+    const off = video.muted || video.volume === 0;
+    $('muteWaves').style.display = off ? 'none' : '';
+    $('muteCross').style.display = off ? '' : 'none';
+    $('vol').value = video.muted ? 0 : video.volume;
+  }
+  function unmute() {
+    video.muted = false;
+    if (!video.volume) video.volume = 1;
+    $('unmuteBtn').hidden = true;
+    renderMute();
+    video.play().catch(() => {});
+  }
+  function wake() {
+    root.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { if (state === 'live') root.classList.add('idle'); }, 2500);
+  }
+  function toggleFs() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (root.requestFullscreen) root.requestFullscreen().catch(() => {});
+    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();   // iPhone
+  }
+
+  $('unmuteBtn').onclick = unmute;
+  $('muteBtn').onclick = () => { if (video.muted || !video.volume) unmute(); else { video.muted = true; renderMute(); } };
+  $('vol').oninput = e => { video.volume = +e.target.value; video.muted = video.volume === 0; if (!video.muted) $('unmuteBtn').hidden = true; renderMute(); };
+  $('fsBtn').onclick = toggleFs;
+  video.onclick = () => { if (!$('unmuteBtn').hidden) unmute(); };
+  video.ondblclick = toggleFs;
+  for (const ev of ['pointermove', 'pointerdown', 'keydown']) root.addEventListener(ev, wake, { passive: true });
+  document.addEventListener('keydown', e => {
+    if (state !== 'live') return;
+    const k = e.key.toLowerCase();
+    if (k === 'f') toggleFs();
+    else if (k === 'm') $('muteBtn').click();
+    else if (k === 'i') { $('vStats').hidden = !$('vStats').hidden; $('vStats').textContent = ''; }   // teknik bilgi
+  });
+
+  $('vStats').hidden = true;
+  video.muted = false;
+  renderMute();
+  start();
+}
+
+if (ROOM) runViewer(); else runHost();
+addEventListener('hashchange', () => location.reload());
+})();
+</script>
+</body>
+</html>
