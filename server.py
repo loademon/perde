@@ -359,4 +359,5 @@ def make_app():
 
 
 if __name__ == "__main__":
-    web.run_app(make_app(), host="0.0.0.0", port=PORT, print=None, access_log=None)
+    # host=None: IPv4 ve IPv6'nin ikisini de dinler (konteyner ici saglik kontrolu localhost -> ::1 kullanabiliyor).
+    web.run_app(make_app(), host=None, port=PORT, print=None, access_log=None)
