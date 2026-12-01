@@ -157,15 +157,20 @@ def client_ip(request):
     return ip[:64]
 
 
-def charge(ip, cost=1.0):
-    """IP'nin kovasindan dus; kova bosaldiysa False."""
+def charge(ip):
+    """IP'nin kovasindan bir istek dus; kova bossa False (reddedilen istek kovayi daha da eksiltmez).
+
+    Amac sel gibi istekleri kesmek. Anahtar denemelerine ek ceza yok: anahtar kaba kuvvetle bulunamaz,
+    ceza ise eski anahtarla acik kalmis bir sekme ya da OBS yuzunden sahibini kilitleyebilir.
+    """
     now = time.monotonic()
     tokens, last = buckets.get(ip, (BUCKET_SIZE, now))
-    tokens = min(BUCKET_SIZE, tokens + (now - last) * BUCKET_REFILL) - cost
+    tokens = min(BUCKET_SIZE, tokens + (now - last) * BUCKET_REFILL)
     if len(buckets) > 5000:   # sahte basliklarla sisirilemesin
         buckets.clear()
-    buckets[ip] = (max(tokens, -BUCKET_SIZE), now)
-    return tokens >= 0
+    allowed = tokens >= 1
+    buckets[ip] = (tokens - 1 if allowed else tokens, now)
+    return allowed
 
 
 @web.middleware
@@ -194,7 +199,7 @@ def forget_if_empty(rid):
         del rooms[rid]
 
 
-async def join(ws, msg, ip):
+async def join(ws, msg):
     """Ilk mesaji isler. (rol, oda, izleyici_kimligi) dondurur; reddederse baglantiyi kapatip None."""
     if not isinstance(msg, dict) or msg.get("type") != "join":
         await ws.close(code=BAD_JOIN, message=b"join")
@@ -203,7 +208,6 @@ async def join(ws, msg, ip):
     if msg.get("role") == "host":
         token = msg.get("key")
         if not may_host(token):
-            charge(ip, 10)   # anahtar denemesi pahali
             await ws.close(code=DENIED, message=b"denied")
             return None
         rid = room_id_for(token)
@@ -270,20 +274,20 @@ async def ws_handler(request):
     await ws.prepare(request)
     state["sockets"] += 1
     try:
-        await ws_session(ws, client_ip(request))
+        await ws_session(ws)
     finally:
         state["sockets"] -= 1
     return ws
 
 
-async def ws_session(ws, ip):
+async def ws_session(ws):
     try:
         first = await ws.receive_json(timeout=10)
     except (asyncio.TimeoutError, TypeError, ValueError, RuntimeError):
         await ws.close(code=BAD_JOIN, message=b"join")
         return
 
-    joined = await join(ws, first, ip)
+    joined = await join(ws, first)
     if joined is None:
         return
     role, rid, vid = joined
@@ -355,7 +359,6 @@ async def live_proxy(request):
         token = bearer(request)
         if kind == "whip":
             if not may_host(token) or not hmac.compare_digest(room_id_for(token), rid):
-                charge(client_ip(request), 10)
                 return web.Response(status=401, headers={"WWW-Authenticate": "Bearer"},
                                     text="Bearer token gecersiz\n")
             known_rooms.add(rid)
