@@ -7,6 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
+<meta name="perde-locked" content="__LOCKED__">
 <title>Perde</title>
 <style>
   :root { --bg: #000; --fg: #fff; --dim: #8c8c8c; --line: #2a2a2a; --field: #0c0c0c; }
@@ -42,6 +43,8 @@
   .bar { display: flex; align-items: center; gap: 14px; min-height: 34px; margin-top: 10px; }
   .bar .stats { flex: 1; }
   .block { margin-top: 28px; display: grid; gap: 8px; }
+  .login { max-width: 420px; margin: 18vh auto 0; display: grid; gap: 8px; }
+  .login button.solid { padding: 7px 18px; }
   .inline { display: flex; gap: 8px; }
   .inline input { flex: 1; }
   .inline button { min-width: 88px; }
@@ -80,11 +83,21 @@
   <header>
     <b>Perde</b>
     <span class="dim" id="hSignal">Bağlanıyor</span>
-    <nav role="tablist">
+    <nav role="tablist" id="hNav">
       <button role="tab" id="tabLive" aria-selected="true" aria-controls="viewLive">Yayın</button>
       <button role="tab" id="tabSettings" aria-selected="false" aria-controls="viewSettings">Ayarlar</button>
     </nav>
   </header>
+
+  <!-- Giriş (yalnızca sunucu kilitliyken) -->
+  <form id="viewLogin" class="login" hidden>
+    <label class="dim" for="keyInput">Yayın anahtarı</label>
+    <div class="inline">
+      <input id="keyInput" type="password" autocomplete="current-password" spellcheck="false" required>
+      <button class="solid" type="submit">Giriş</button>
+    </div>
+    <p class="dim" id="loginMsg"></p>
+  </form>
 
   <!-- Yayın -->
   <div id="viewLive" role="tabpanel">
@@ -146,7 +159,7 @@
     <section class="section">
       <h2>Link</h2>
       <p class="dim">Yenilersen eski izleme linki ile OBS sunucu adresi ve token geçersiz olur.</p>
-      <div><button id="rotateBtn">Linki yenile</button></div>
+      <div class="inline"><button id="rotateBtn">Linki yenile</button><button id="logoutBtn" hidden>Çıkış yap</button></div>
     </section>
   </div>
 </main>
@@ -189,6 +202,7 @@ function rid(bytes) {
 }
 function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function save(k, v) { try { localStorage.setItem(k, v); } catch {} return v; }
+function drop(k) { try { localStorage.removeItem(k); } catch {} }
 
 // Sinyal kanalı: koparsa kendiliğinden yeniden bağlanır.
 function signal(joinMsg, onMsg, onState) {
@@ -202,13 +216,11 @@ function signal(joinMsg, onMsg, onState) {
     };
     me.onclose = e => {
       if (dead || me !== ws) return;
-      if (e.code === 4001 || e.code === 4002 || e.code === 4000) {
-        dead = true;
-        onState(e.code === 4002 ? 'full' : e.code === 4001 ? 'replaced' : 'rejected');
-        return;
-      }
-      onState('closed');
-      timer = setTimeout(open, Math.min(8000, 400 * 2 ** tries++));
+      const fatal = { 4000: 'rejected', 4001: 'replaced', 4002: 'full', 4003: 'denied' }[e.code];
+      if (fatal) { dead = true; onState(fatal); return; }
+      // 4004: oda henüz yok (yayıncı sunucuya hiç bağlanmamış). Beklemeye devam, arada bir yeniden dene.
+      onState(e.code === 4004 ? 'unknown' : 'closed');
+      timer = setTimeout(open, e.code === 4004 ? 4000 : Math.min(8000, 400 * 2 ** tries++));
     };
   }
   open();
@@ -281,18 +293,33 @@ function runHost() {
   const sel = { res: $('sRes'), fps: $('sFps'), rate: $('sRate'), mode: $('sMode'), codec: $('sCodec') };
   const DEFAULTS = { res: '1080', fps: '60', rate: '8', mode: 'motion', codec: 'H264' };
 
-  let key = load('perde.key') || save('perde.key', rid(24));
-  let sig = null, stream = null, seq = 0, statTimer = 0, lastStat = null, obsLive = false;
+  // Kilitli sunucuda anahtar girişle alınır; kilitsizde (yerel deneme) tarayıcı kendi anahtarını üretir.
+  // nonce "Linki yenile" ile değişir: anahtar aynı kalır, izleme linki değişir.
+  const LOCKED = document.querySelector('meta[name="perde-locked"]').content === '1';
+  let key = load('perde.key') || (LOCKED ? '' : save('perde.key', rid(24)));
+  let nonce = LOCKED ? (load('perde.nonce') || '') : '';
+  const token = () => nonce ? key + '.' + nonce : key;
+  let sig = null, stream = null, seq = 0, statTimer = 0, lastStat = null, obsLive = false, tab = 'tabLive';
   const viewers = new Set();   // sinyal sunucusuna bağlı izleyiciler
   const peers = new Map();     // id -> { pc, sid, q }
 
   /* --- sekmeler --- */
   function showTab(name) {
-    for (const [tab, view] of [['tabLive', 'viewLive'], ['tabSettings', 'viewSettings']]) {
-      const on = tab === name;
-      $(tab).setAttribute('aria-selected', on);
+    tab = name;
+    $('viewLogin').hidden = true; $('hNav').hidden = false;
+    for (const [t, view] of [['tabLive', 'viewLive'], ['tabSettings', 'viewSettings']]) {
+      const on = t === name;
+      $(t).setAttribute('aria-selected', on);
       $(view).hidden = !on;
     }
+  }
+  function showLogin(message) {
+    $('viewLogin').hidden = false;
+    $('hNav').hidden = $('viewLive').hidden = $('viewSettings').hidden = true;
+    $('hSignal').textContent = '';
+    $('loginMsg').textContent = message || '';
+    $('keyInput').value = '';
+    $('keyInput').focus();
   }
   $('tabLive').onclick = () => showTab('tabLive');
   $('tabSettings').onclick = () => showTab('tabSettings');
@@ -521,14 +548,15 @@ function runHost() {
     viewers.clear();
     for (const id of [...peers.keys()]) dropPeer(id, false);
     $('link').value = '';
-    sig = signal({ type: 'join', role: 'host', key }, m => {
+    sig = signal({ type: 'join', role: 'host', key: token() }, m => {
       if (m.type === 'welcome') {
         if (Array.isArray(m.ice)) ICE = m.ice;
         $('hSignal').textContent = '';
+        if (LOCKED) { save('perde.key', key); if (!$('viewLogin').hidden) showTab(tab); }
         $('link').value = location.origin + '/#' + m.room;
         $('obsCard').hidden = !m.whip; $('obsOff').hidden = !!m.whip;
         $('obsUrl').value = location.origin + '/live/' + m.room + '/whip';
-        $('obsKey').value = key;
+        $('obsKey').value = token();
         obsLive = !!m.obs;
         viewers.clear();
         for (const id of m.viewers || []) viewers.add(id);
@@ -540,8 +568,17 @@ function runHost() {
       else if (m.type === 'obs') obsLive = !!m.live;
       render();
     }, state => {
+      if (state === 'denied') { forget(); showLogin('Anahtar kabul edilmedi.'); return; }
       $('hSignal').textContent = state === 'replaced' ? 'Başka bir sekmede açık' : state === 'rejected' ? 'Sunucu reddetti' : 'Yeniden bağlanıyor';
     });
+  }
+  function forget() {
+    stopShare();
+    if (sig) { sig.close(); sig = null; }
+    viewers.clear();
+    key = ''; nonce = '';
+    drop('perde.key'); drop('perde.nonce');
+    $('link').value = $('obsUrl').value = $('obsKey').value = '';
   }
 
   $('startBtn').onclick = startShare;
@@ -560,14 +597,23 @@ function runHost() {
   $('rotateBtn').onclick = () => {
     if (!confirm('Eski izleme linki ile OBS sunucu adresi ve token geçersiz olacak, izleyenlerin bağlantısı kopacak. Devam edilsin mi?')) return;
     for (const id of [...peers.keys()]) dropPeer(id, true);
-    key = save('perde.key', rid(24));
+    if (LOCKED) nonce = save('perde.nonce', rid(6)); else key = save('perde.key', rid(24));
     connect();
     render();
+  };
+  $('logoutBtn').hidden = !LOCKED;
+  $('logoutBtn').onclick = () => { forget(); showLogin(''); };
+  $('viewLogin').onsubmit = e => {
+    e.preventDefault();
+    key = $('keyInput').value.trim();
+    if (!key) return;
+    $('loginMsg').textContent = 'Kontrol ediliyor';
+    connect();
   };
   if (['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) $('localWarn').hidden = false;
 
   render();
-  connect();
+  if (key) connect(); else showLogin('');
 }
 
 /* ================= İZLEYİCİ ================= */
@@ -659,7 +705,8 @@ function runViewer() {
     });
     if (pc !== mine) return;
     const res = await fetch('/live/' + encodeURIComponent(ROOM) + '/whep', {
-      method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: mine.localDescription.sdp,
+      method: 'POST', body: mine.localDescription.sdp,
+      headers: { 'Content-Type': 'application/sdp', 'Authorization': 'Bearer ' + myId },   // sinyale bağlı izleyici kimliği
     });
     const location = res.headers.get('Location');
     if (pc !== mine) { if (location) fetch(location, { method: 'DELETE', keepalive: true }).catch(() => {}); return; }
@@ -742,6 +789,7 @@ function runViewer() {
     }, s => {
       if (s === 'full') { resetPc(); setState('full'); }
       else if (s === 'rejected') { resetPc(); setState('invalid'); }
+      else if (s === 'unknown') { if (!(pc && pc.connectionState === 'connected')) { resetPc(); setState('waiting'); } }
       else if (s === 'closed' && !(pc && pc.connectionState === 'connected')) setState('offline');
     });
   }

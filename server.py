@@ -1,4 +1,4 @@
-"""Perde - ikinize ozel, anlik ekran yayini.
+"""Perde - bir kisiye ozel, anlik ekran yayini.
 
 Iki yayin yolu var:
   1. Tarayicidan paylasim: goruntu tarayicidan tarayiciya dogrudan gider (WebRTC, P2P).
@@ -6,8 +6,15 @@ Iki yayin yolu var:
   2. OBS: OBS yayini WHIP ile buraya gonderir, gomulu MediaMTX onu izleyiciye WebRTC ile aktarir.
      MediaMTX yalnizca bu surecin icinden (127.0.0.1) erisilir; disariya sadece medya portu (8189) acilir.
 
+Kim ne yapabilir:
+  - Yayin acmak: yalnizca HOST_KEY'i bilen (tarayicida giris, OBS'te Bearer Token).
+  - Izlemek: yalnizca izleme linkini bilen. Link hicbir yerde listelenmez ve tahmin edilemez
+    (liste disi yayin gibi); anahtardan turetilir ama linkten anahtar cikarilamaz.
+
 Calistirma:  pip install -r requirements.txt  &&  python server.py
 Ortam degiskenleri:
+  HOST_KEY         yayin anahtari (en az 16 karakter). Tanimli degilse siteyi acan herkes kendi
+                   odasini kurabilir; bu yalnizca yerel deneme icin uygundur.
   PORT             (varsayilan 3000)
   PUBLIC_IP        OBS yolu icin sunucunun disaridan gorunen IP adresi (ya da alan adi)
   MAX_VIEWERS      oda basina izleyici siniri (varsayilan 5)
@@ -24,6 +31,8 @@ import hmac
 import os
 import re
 import shutil
+import sys
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -32,6 +41,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 HERE = Path(__file__).parent
 PORT = int(os.environ.get("PORT", "3000"))
 MAX_VIEWERS = int(os.environ.get("MAX_VIEWERS", "5"))
+HOST_KEY = os.environ.get("HOST_KEY", "").strip()
 INDEX = HERE / "public" / "index.html"
 
 MTX_CONFIG = HERE / "mediamtx.yml"
@@ -41,9 +51,14 @@ MTX_API = "http://127.0.0.1:9997"    # hangi yayin canli?
 ROOM_RE = re.compile(r"^[A-Za-z0-9_-]{8,32}$")
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 SESSION_RE = re.compile(r"^[0-9A-Za-z-]{8,64}$")
+SUFFIX_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
-# Kod: 4000 hatali katilim, 4001 ayni kimlikle yeni baglanti geldi, 4002 oda dolu
-BAD_JOIN, REPLACED, FULL = 4000, 4001, 4002
+# Kapanis kodlari: 4000 hatali katilim, 4001 ayni kimlikle yeni baglanti geldi, 4002 oda dolu,
+# 4003 yayin anahtari yanlis, 4004 boyle bir oda (henuz) yok
+BAD_JOIN, REPLACED, FULL, DENIED, UNKNOWN = 4000, 4001, 4002, 4003, 4004
+
+MAX_SOCKETS = 200    # ayni anda acik sinyal baglantisi
+WHEP_GRACE = 15      # izleyici sinyalden dustukten sonra OBS oturumunun acik kalacagi sure (sn)
 
 PAGE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -83,18 +98,81 @@ class Room:
 
 
 rooms = {}
-state = {"mtx": False, "http": None}
+known_rooms = set()   # kilitliyken: yayincinin actigi odalar. Izleyici yalnizca bunlara girebilir.
+whep_sessions = {}    # (oda, izleyici) -> MediaMTX'teki izleme oturumunun adresi
+state = {"mtx": False, "http": None, "sockets": 0}
 _tasks = set()
 
 
-def room_id_for(key):
-    """Oda kimligi yayinci anahtarindan turetilir: linki bilen izler, sadece anahtari bilen yayinlar."""
-    digest = hashlib.sha256(("perde:" + key).encode()).digest()
+def spawn(coro):
+    task = asyncio.create_task(coro)
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+# ---------------------------------------------------------------- anahtar ve oda
+
+def room_id_for(token):
+    """Oda kimligi yayin anahtarindan turetilir; tek yonludur, linkten anahtar cikarilamaz."""
+    digest = hashlib.sha256(("perde:" + token).encode()).digest()
     return base64.urlsafe_b64encode(digest).decode()[:12]
 
 
-def valid_key(key):
-    return isinstance(key, str) and 16 <= len(key) <= 128
+def may_host(token):
+    """Bu anahtar yayin acabilir mi?
+
+    Kilitliyken gecerli anahtar HOST_KEY'in kendisi ya da "HOST_KEY.ek" bicimidir. Ek, "Linki yenile"
+    ile degisir: anahtar ayni kalir ama oda kimligi (dolayisiyla izleme linki) degisir.
+    """
+    if not isinstance(token, str) or not 16 <= len(token) <= 200:
+        return False
+    if not HOST_KEY:
+        return True
+    head, rest = token[:len(HOST_KEY)], token[len(HOST_KEY):]
+    if not hmac.compare_digest(head.encode(), HOST_KEY.encode()):
+        return False
+    return rest == "" or (rest[0] == "." and bool(SUFFIX_RE.match(rest[1:])))
+
+
+def room_exists(rid):
+    return rid in known_rooms if HOST_KEY else True
+
+
+def bearer(request):
+    auth = request.headers.get("Authorization", "")
+    return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+
+# ---------------------------------------------------------------- hiz siniri
+
+BUCKET_SIZE, BUCKET_REFILL = 40.0, 2.0   # IP basina: 40 isteklik patlama, saniyede 2 yenilenir
+buckets = {}
+
+
+def client_ip(request):
+    ip = request.headers.get("CF-Connecting-IP")
+    if not ip:
+        forwarded = request.headers.get("X-Forwarded-For", "")
+        ip = forwarded.split(",")[-1].strip() if forwarded else (request.remote or "?")
+    return ip[:64]
+
+
+def charge(ip, cost=1.0):
+    """IP'nin kovasindan dus; kova bosaldiysa False."""
+    now = time.monotonic()
+    tokens, last = buckets.get(ip, (BUCKET_SIZE, now))
+    tokens = min(BUCKET_SIZE, tokens + (now - last) * BUCKET_REFILL) - cost
+    if len(buckets) > 5000:   # sahte basliklarla sisirilemesin
+        buckets.clear()
+    buckets[ip] = (max(tokens, -BUCKET_SIZE), now)
+    return tokens >= 0
+
+
+@web.middleware
+async def rate_limit(request, handler):
+    if request.path != "/healthz" and not charge(client_ip(request)):
+        return web.Response(status=429, text="Cok fazla istek\n", headers={"Retry-After": "10"})
+    return await handler(request)
 
 
 # ---------------------------------------------------------------- sinyal (WebSocket)
@@ -107,9 +185,7 @@ async def send(ws, obj):
 
 
 def kick(ws, code, reason):
-    task = asyncio.create_task(ws.close(code=code, message=reason.encode()))
-    _tasks.add(task)
-    task.add_done_callback(_tasks.discard)
+    spawn(ws.close(code=code, message=reason.encode()))
 
 
 def forget_if_empty(rid):
@@ -118,16 +194,20 @@ def forget_if_empty(rid):
         del rooms[rid]
 
 
-async def join(ws, msg):
-    """Ilk mesaji isler. (rol, oda, izleyici_kimligi) ya da None dondurur."""
+async def join(ws, msg, ip):
+    """Ilk mesaji isler. (rol, oda, izleyici_kimligi) dondurur; reddederse baglantiyi kapatip None."""
     if not isinstance(msg, dict) or msg.get("type") != "join":
+        await ws.close(code=BAD_JOIN, message=b"join")
         return None
 
     if msg.get("role") == "host":
-        key = msg.get("key")
-        if not valid_key(key):
+        token = msg.get("key")
+        if not may_host(token):
+            charge(ip, 10)   # anahtar denemesi pahali
+            await ws.close(code=DENIED, message=b"denied")
             return None
-        rid = room_id_for(key)
+        rid = room_id_for(token)
+        known_rooms.add(rid)
         room = rooms.setdefault(rid, Room())
         old, room.host = room.host, ws
         if old is not None:
@@ -141,9 +221,11 @@ async def join(ws, msg):
 
     if msg.get("role") == "viewer":
         rid, vid = msg.get("room"), msg.get("id")
-        if not (isinstance(rid, str) and ROOM_RE.match(rid)):
+        if not (isinstance(rid, str) and ROOM_RE.match(rid) and isinstance(vid, str) and ID_RE.match(vid)):
+            await ws.close(code=BAD_JOIN, message=b"join")
             return None
-        if not (isinstance(vid, str) and ID_RE.match(vid)):
+        if not room_exists(rid):
+            await ws.close(code=UNKNOWN, message=b"unknown")
             return None
         room = rooms.setdefault(rid, Room())
         old = room.viewers.get(vid)
@@ -159,6 +241,7 @@ async def join(ws, msg):
             await send(room.host, {"type": "viewer-joined", "id": vid})
         return "viewer", rid, vid
 
+    await ws.close(code=BAD_JOIN, message=b"join")
     return None
 
 
@@ -175,24 +258,34 @@ async def leave(ws, role, rid, vid):
         del room.viewers[vid]
         if room.host is not None:
             await send(room.host, {"type": "viewer-left", "id": vid})
+        if (rid, vid) in whep_sessions:
+            spawn(expire_whep(rid, vid))
     forget_if_empty(rid)
 
 
 async def ws_handler(request):
+    if state["sockets"] >= MAX_SOCKETS:
+        return web.Response(status=503, text="Sunucu dolu\n")
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=64 * 1024)
     await ws.prepare(request)
+    state["sockets"] += 1
+    try:
+        await ws_session(ws, client_ip(request))
+    finally:
+        state["sockets"] -= 1
+    return ws
 
+
+async def ws_session(ws, ip):
     try:
         first = await ws.receive_json(timeout=10)
     except (asyncio.TimeoutError, TypeError, ValueError, RuntimeError):
         await ws.close(code=BAD_JOIN, message=b"join")
-        return ws
+        return
 
-    joined = await join(ws, first)
+    joined = await join(ws, first, ip)
     if joined is None:
-        if not ws.closed:
-            await ws.close(code=BAD_JOIN, message=b"join")
-        return ws
+        return
     role, rid, vid = joined
 
     try:
@@ -218,7 +311,6 @@ async def ws_handler(request):
                 await send(room.host, {"type": "signal", "from": vid, "data": msg.get("data")})
     finally:
         await leave(ws, role, rid, vid)
-    return ws
 
 
 # ---------------------------------------------------------------- OBS yolu (WHIP giris, WHEP izleme)
@@ -227,24 +319,55 @@ FORWARD_REQUEST = ("Content-Type", "If-Match", "If-None-Match")
 FORWARD_RESPONSE = ("Content-Type", "ETag", "Accept-Patch", "Link", "ID")
 
 
+async def close_whep(key):
+    url = whep_sessions.pop(key, None)
+    if url:
+        try:
+            async with state["http"].delete(url):
+                pass
+        except (ClientError, asyncio.TimeoutError):
+            pass
+
+
+async def expire_whep(rid, vid):
+    """Izleyici sinyalden dustu: kisa bir sure icinde donmezse OBS izleme oturumunu kapat."""
+    await asyncio.sleep(WHEP_GRACE)
+    room = rooms.get(rid)
+    if room is None or vid not in room.viewers:
+        await close_whep((rid, vid))
+
+
 async def live_proxy(request):
-    """/live/<oda>/whip  -> OBS yayini gonderir (Bearer = yayinci anahtari)
-       /live/<oda>/whep  -> izleyici alir (linki bilen izler)"""
+    """/live/<oda>/whip  -> OBS yayini gonderir (Bearer = yayin anahtari)
+       /live/<oda>/whep  -> izleyici alir (Bearer = sinyale bagli izleyicinin kimligi)
+
+    MediaMTX'e yalnizca yetkisi dogrulanmis istekler iletilir.
+    """
     if not state["mtx"]:
         return web.Response(status=503, text="OBS girisi bu sunucuda kapali\n")
-    room, kind = request.match_info["room"], request.match_info["kind"]
+    rid, kind = request.match_info["room"], request.match_info["kind"]
     session = request.match_info.get("session")
-    if not ROOM_RE.match(room) or (session is not None and not SESSION_RE.match(session)):
+    if not ROOM_RE.match(rid) or (session is not None and not SESSION_RE.match(session)):
         return web.Response(status=404)
 
-    if kind == "whip" and request.method == "POST":
-        auth = request.headers.get("Authorization", "")
-        key = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
-        if not valid_key(key) or not hmac.compare_digest(room_id_for(key), room):
-            return web.Response(status=401, headers={"WWW-Authenticate": "Bearer"},
-                                text="Bearer token gecersiz\n")
+    viewer = None
+    if request.method == "POST":
+        token = bearer(request)
+        if kind == "whip":
+            if not may_host(token) or not hmac.compare_digest(room_id_for(token), rid):
+                charge(client_ip(request), 10)
+                return web.Response(status=401, headers={"WWW-Authenticate": "Bearer"},
+                                    text="Bearer token gecersiz\n")
+            known_rooms.add(rid)
+        else:
+            room = rooms.get(rid)
+            if room is None or token not in room.viewers:
+                return web.Response(status=401, headers={"WWW-Authenticate": "Bearer"},
+                                    text="Once izleme sayfasindan baglanin\n")
+            viewer = (rid, token)
+            await close_whep(viewer)   # izleyici basina tek oturum
 
-    url = f"{MTX_HTTP}/{room}/{kind}" + (f"/{session}" if session else "")
+    url = f"{MTX_HTTP}/{rid}/{kind}" + (f"/{session}" if session else "")
     headers = {h: request.headers[h] for h in FORWARD_REQUEST if h in request.headers}
     try:
         async with state["http"].request(request.method, url, headers=headers,
@@ -253,7 +376,10 @@ async def live_proxy(request):
             out = {h: upstream.headers[h] for h in FORWARD_RESPONSE if h in upstream.headers}
             location = upstream.headers.get("Location")
             if location:
-                out["Location"] = "/live" + urlsplit(location).path
+                path = urlsplit(location).path
+                out["Location"] = "/live" + path
+                if viewer and upstream.status == 201:
+                    whep_sessions[viewer] = MTX_HTTP + path
             return web.Response(status=upstream.status, body=body, headers=out)
     except (ClientError, asyncio.TimeoutError):
         return web.Response(status=502, text="Medya sunucusuna ulasilamadi\n")
@@ -316,6 +442,7 @@ async def media_server(app):
     binary = find_mediamtx()
     if binary:
         env = dict(os.environ)
+        env.pop("HOST_KEY", None)
         if env.get("PUBLIC_IP") and not env.get("MTX_WEBRTCADDITIONALHOSTS"):
             env["MTX_WEBRTCADDITIONALHOSTS"] = env["PUBLIC_IP"]
         state["mtx"] = True
@@ -323,6 +450,10 @@ async def media_server(app):
         print("OBS girisi acik (MediaMTX)", flush=True)
     else:
         print("MediaMTX bulunamadi: OBS girisi kapali, tarayicidan paylasim calisir", flush=True)
+    if HOST_KEY:
+        print("Kilitli: yalnizca HOST_KEY ile yayin acilabilir", flush=True)
+    else:
+        print("UYARI: HOST_KEY tanimli degil, siteyi acan herkes yayin acabilir", flush=True)
     print(f"Perde hazir: http://localhost:{PORT}", flush=True)
 
     yield
@@ -336,8 +467,8 @@ async def media_server(app):
 # ---------------------------------------------------------------- sayfa
 
 async def index(request):
-    return web.Response(text=INDEX.read_text(encoding="utf-8"), content_type="text/html",
-                        charset="utf-8", headers=PAGE_HEADERS)
+    html = INDEX.read_text(encoding="utf-8").replace("__LOCKED__", "1" if HOST_KEY else "0")
+    return web.Response(text=html, content_type="text/html", charset="utf-8", headers=PAGE_HEADERS)
 
 
 async def healthz(request):
@@ -345,7 +476,7 @@ async def healthz(request):
 
 
 def make_app():
-    app = web.Application(client_max_size=256 * 1024)
+    app = web.Application(client_max_size=256 * 1024, middlewares=[rate_limit])
     app.cleanup_ctx.append(media_server)
     app.router.add_get("/", index)
     app.router.add_get("/index.html", index)
@@ -359,5 +490,9 @@ def make_app():
 
 
 if __name__ == "__main__":
+    if HOST_KEY and len(HOST_KEY) < 16:
+        sys.exit("HOST_KEY en az 16 karakter olmali")
+    if HOST_KEY:
+        known_rooms.add(room_id_for(HOST_KEY))
     # host=None: IPv4 ve IPv6'nin ikisini de dinler (konteyner ici saglik kontrolu localhost -> ::1 kullanabiliyor).
     web.run_app(make_app(), host=None, port=PORT, print=None, access_log=None)
