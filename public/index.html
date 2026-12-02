@@ -473,11 +473,17 @@ function runHost() {
     return ms;
   }
 
-  // Ham ses: yankı giderme ve gürültü bastırma kapalı, stereo. Bazı Windows ses aygıtlarında sistem sesi
-  // bu ayarla açılamıyor ("Could not start audio source"); o zaman tarayıcının varsayılan ses ayarı denenir
-  // ve işe yararsa hatırlanır.
+  // Sistem sesi için sırayla denenecek yöntemler. Çalışan yöntem hatırlanır.
+  //
+  // 0) Ham ses + restrictOwnAudio. Chrome bunu Windows'ta "process loopback" ile açar. Çıkış aygıtı
+  //    surround (5.1/7.1) olsa da çalışır; bu sayfanın kendi sesi dışındaki her şeyi yakalar.
+  // 1) Ham ses, klasik loopback. Chrome aygıtı 2 kanal olarak açmaya çalıştığı için surround aygıtlarda
+  //    "Could not start audio source" verir (Windows hatası 0x88890008, desteklenmeyen biçim).
+  // 2) Tarayıcının varsayılan ses ayarı.
   const RAW_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 };
-  let plainAudio = load('perde.audio') === 'plain';
+  const AUDIO_TRIES = [Object.assign({ restrictOwnAudio: true }, RAW_AUDIO), RAW_AUDIO, true];
+  let audioTry = +load('perde.audio');
+  if (!(audioTry >= 0 && audioTry < AUDIO_TRIES.length)) audioTry = 0;
   function shareMsg(text) { $('hShareMsg').textContent = text; $('hShareMsg').hidden = !text; }
 
   async function startShare() {
@@ -486,7 +492,7 @@ function runHost() {
     try {
       ms = TEST ? fakeStream() : await navigator.mediaDevices.getDisplayMedia({
         video: videoConstraints(c),
-        audio: plainAudio ? true : RAW_AUDIO,
+        audio: AUDIO_TRIES[audioTry],
         systemAudio: 'include', surfaceSwitching: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
       });
     } catch (e) {
@@ -494,18 +500,18 @@ function runHost() {
       if (name === 'NotAllowedError' || name === 'AbortError') return;   // paylaşım penceresi kapatıldı
       if (name === 'NotReadableError' && /audio/i.test(text)) {
         // Yeni bir deneme kullanıcı tıklaması gerektirir; bu yüzden otomatik tekrar denenemiyor.
-        const wasRaw = !plainAudio;
-        plainAudio = true;
-        shareMsg(wasRaw
-          ? 'Ses kaynağı açılamadı. Yeniden “Ekranı paylaş”a bas; bu kez yalın ses ayarı denenecek.'
-          : 'Sistem sesi alınamıyor. Sesli paylaşım için tüm ekran yerine bir Chrome sekmesi seç, ya da Windows ses çıkışını stereo 48 kHz yapıp uzamsal sesi kapat. Sessiz paylaşmak için paylaşım penceresindeki ses kutusunun işaretini kaldır.');
+        const more = audioTry < AUDIO_TRIES.length - 1;
+        audioTry = more ? audioTry + 1 : 0;
+        shareMsg(more
+          ? 'Ses kaynağı açılamadı. Yeniden “Ekranı paylaş”a bas; başka bir ses yöntemi denenecek.'
+          : 'Sistem sesi alınamıyor. Tüm ekran yerine bir Chrome sekmesi paylaş, ya da Windows\'ta ses çıkış aygıtını stereo yap. Sessiz paylaşmak için paylaşım penceresindeki ses kutusunun işaretini kaldır.');
       } else {
         shareMsg('Ekran paylaşımı başlatılamadı: ' + text);
       }
       return;
     }
     shareMsg('');
-    if (plainAudio && ms.getAudioTracks().length) save('perde.audio', 'plain');
+    if (ms.getAudioTracks().length) save('perde.audio', String(audioTry));
     stream = ms;
     const vt = ms.getVideoTracks()[0];
     vt.contentHint = c.mode;
