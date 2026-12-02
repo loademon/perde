@@ -41,7 +41,7 @@
   .stage video { width: 100%; height: 100%; object-fit: contain; display: block; }
   .center { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 16px; }
   .bar { display: flex; align-items: center; gap: 14px; min-height: 34px; margin-top: 10px; }
-  .bar .stats { flex: 1; }
+  .bar .stats { flex: 1; white-space: normal; }
   .block { margin-top: 28px; display: grid; gap: 8px; }
   .login { max-width: 420px; margin: 18vh auto 0; display: grid; gap: 8px; }
   .login button.solid { padding: 7px 18px; }
@@ -106,6 +106,7 @@
       <div class="center" id="hEmpty">
         <button class="solid" id="startBtn">Ekranı paylaş</button>
         <p class="dim" id="hObsNote" hidden>OBS yayında</p>
+        <p class="dim" id="hShareMsg" style="max-width:52ch" hidden></p>
         <p class="dim" id="hUnsupported" hidden>Bu tarayıcı ekran paylaşamıyor. Bilgisayarda Chrome ya da Edge kullan, ya da OBS ile yayınla.</p>
       </div>
     </div>
@@ -148,9 +149,9 @@
         <label class="dim" for="sFps">Kare hızı</label>
         <select id="sFps"><option value="30">30 fps</option><option value="60">60 fps</option></select>
         <label class="dim" for="sRate">Bit hızı sınırı</label>
-        <select id="sRate"><option value="2.5">2,5 Mbps</option><option value="5">5 Mbps</option><option value="8">8 Mbps</option><option value="12">12 Mbps</option><option value="20">20 Mbps</option></select>
-        <label class="dim" for="sMode">Öncelik</label>
-        <select id="sMode"><option value="motion">Akıcılık (film, oyun)</option><option value="detail">Netlik (yazı)</option></select>
+        <select id="sRate"><option value="4">4 Mbps</option><option value="6">6 Mbps</option><option value="8">8 Mbps</option><option value="12">12 Mbps</option><option value="16">16 Mbps</option><option value="20">20 Mbps</option><option value="30">30 Mbps</option></select>
+        <label class="dim" for="sMode">İçerik</label>
+        <select id="sMode"><option value="motion">Film, oyun</option><option value="detail">Yazı, masaüstü</option></select>
         <label class="dim" for="sCodec">Codec</label>
         <select id="sCodec"><option value="auto">Otomatik</option></select>
       </div>
@@ -271,6 +272,8 @@ async function sample(pc, type) {
     if (s.type === 'transport' && s.selectedCandidatePairId) pair = report.get(s.selectedCandidatePairId) || pair;
   });
   if (!pair) report.forEach(s => { if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s; });
+  const codec = out.rtp && out.rtp.codecId && report.get(out.rtp.codecId);
+  out.codec = codec ? codec.mimeType.split('/')[1] : null;
   if (pair) {
     if (typeof pair.currentRoundTripTime === 'number') out.rtt = pair.currentRoundTripTime * 1000;
     const l = report.get(pair.localCandidateId), r = report.get(pair.remoteCandidateId);
@@ -291,7 +294,7 @@ function runHost() {
   $('host').hidden = false;
   const preview = $('preview');
   const sel = { res: $('sRes'), fps: $('sFps'), rate: $('sRate'), mode: $('sMode'), codec: $('sCodec') };
-  const DEFAULTS = { res: '1080', fps: '60', rate: '8', mode: 'motion', codec: 'H264' };
+  const DEFAULTS = { res: '1080', fps: '60', rate: '12', mode: 'motion', codec: 'H264' };
 
   // Kilitli sunucuda anahtar girişle alınır; kilitsizde (yerel deneme) tarayıcı kendi anahtarını üretir.
   // nonce "Linki yenile" ile değişir: anahtar aynı kalır, izleme linki değişir.
@@ -336,8 +339,9 @@ function runHost() {
   let saved = {};
   try { saved = JSON.parse(load('perde.cfg') || '{}') || {}; } catch {}
   for (const k in sel) {
+    const has = v => [...sel[k].options].some(o => o.value === v);
     const want = String(saved[k] ?? DEFAULTS[k]);
-    sel[k].value = [...sel[k].options].some(o => o.value === want) ? want : sel[k].options[0].value;
+    sel[k].value = has(want) ? want : has(DEFAULTS[k]) ? DEFAULTS[k] : sel[k].options[0].value;
   }
   const cfg = () => ({ res: +sel.res.value, fps: +sel.fps.value, rate: +sel.rate.value, mode: sel.mode.value, codec: sel.codec.value });
 
@@ -371,7 +375,10 @@ function runHost() {
       if (sender.track.kind === 'video') {
         p.encodings[0].maxBitrate = Math.round(c.rate * 1e6);
         p.encodings[0].maxFramerate = c.fps;
-        p.degradationPreference = c.mode === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
+        p.encodings[0].scaleResolutionDownBy = 1;
+        // Seçilen çözünürlük korunur: hat ya da işlemci yetmezse tarayıcı görüntüyü küçültüp
+        // bulanıklaştırmak yerine kare hızını düşürür. Durum satırı nedenini gösterir.
+        p.degradationPreference = 'maintain-resolution';
       } else {
         p.encodings[0].maxBitrate = 256000;
       }
@@ -440,7 +447,7 @@ function runHost() {
     peer.q = peer.q.then(async () => {
       if (data.description) {
         const sdp = tuneOpus(String(data.description.sdp));
-        const startKbps = Math.min(cfg().rate * 500, 3000);
+        const startKbps = Math.min(cfg().rate * 750, 8000);
         try { await peer.pc.setRemoteDescription({ type: 'answer', sdp: boostStart(sdp, startKbps) }); }
         catch (e) { console.warn('boostStart', e); await peer.pc.setRemoteDescription({ type: 'answer', sdp }); }
       }
@@ -466,19 +473,39 @@ function runHost() {
     return ms;
   }
 
+  // Ham ses: yankı giderme ve gürültü bastırma kapalı, stereo. Bazı Windows ses aygıtlarında sistem sesi
+  // bu ayarla açılamıyor ("Could not start audio source"); o zaman tarayıcının varsayılan ses ayarı denenir
+  // ve işe yararsa hatırlanır.
+  const RAW_AUDIO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 };
+  let plainAudio = load('perde.audio') === 'plain';
+  function shareMsg(text) { $('hShareMsg').textContent = text; $('hShareMsg').hidden = !text; }
+
   async function startShare() {
     const c = cfg();
     let ms;
     try {
       ms = TEST ? fakeStream() : await navigator.mediaDevices.getDisplayMedia({
         video: videoConstraints(c),
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 },
+        audio: plainAudio ? true : RAW_AUDIO,
         systemAudio: 'include', surfaceSwitching: 'include', selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'include',
       });
     } catch (e) {
-      if (e && e.name !== 'NotAllowedError' && e.name !== 'AbortError') alert('Ekran paylaşımı başlatılamadı: ' + (e.message || e.name));
+      const name = e && e.name, text = String((e && e.message) || name || e);
+      if (name === 'NotAllowedError' || name === 'AbortError') return;   // paylaşım penceresi kapatıldı
+      if (name === 'NotReadableError' && /audio/i.test(text)) {
+        // Yeni bir deneme kullanıcı tıklaması gerektirir; bu yüzden otomatik tekrar denenemiyor.
+        const wasRaw = !plainAudio;
+        plainAudio = true;
+        shareMsg(wasRaw
+          ? 'Ses kaynağı açılamadı. Yeniden “Ekranı paylaş”a bas; bu kez yalın ses ayarı denenecek.'
+          : 'Sistem sesi alınamıyor. Sesli paylaşım için tüm ekran yerine bir Chrome sekmesi seç, ya da Windows ses çıkışını stereo 48 kHz yapıp uzamsal sesi kapat. Sessiz paylaşmak için paylaşım penceresindeki ses kutusunun işaretini kaldır.');
+      } else {
+        shareMsg('Ekran paylaşımı başlatılamadı: ' + text);
+      }
       return;
     }
+    shareMsg('');
+    if (plainAudio && ms.getAudioTracks().length) save('perde.audio', 'plain');
     stream = ms;
     const vt = ms.getVideoTracks()[0];
     vt.contentHint = c.mode;
@@ -508,14 +535,27 @@ function runHost() {
     if (!cur || !cur.rtp || !stream) return;
     const prev = lastStat && lastStat.pc === peer.pc ? lastStat.s : null;
     lastStat = { pc: peer.pc, s: cur };
-    const parts = [];
-    if (cur.rtp.frameWidth) parts.push(cur.rtp.frameWidth + '×' + cur.rtp.frameHeight);
-    if (cur.rtp.framesPerSecond != null) parts.push(Math.round(cur.rtp.framesPerSecond) + ' fps');
+    // Teşhis satırı: yakalanan → gönderilen çözünürlük, kare hızı, bit hızı, kodlayıcı, sıkıştırma düzeyi (QP),
+    // ve kaliteyi neyin sınırladığı.
+    const parts = [], r = cur.rtp, p = prev && prev.rtp;
+    const src = stream.getVideoTracks()[0].getSettings();
+    if (r.frameWidth) {
+      const sent = r.frameWidth + '×' + r.frameHeight;
+      const shrunk = src.width && (src.width !== r.frameWidth || src.height !== r.frameHeight);
+      parts.push(shrunk ? src.width + '×' + src.height + ' → ' + sent : sent);
+    }
+    if (r.framesPerSecond != null) parts.push(Math.round(r.framesPerSecond) + ' fps');
     const rate = mbps(cur, prev, 'bytesSent');
     if (rate != null) parts.push(rate.toFixed(1) + ' Mbps');
+    if (cur.codec) {
+      const hw = r.powerEfficientEncoder === true || /external|mediafoundation|d3d|nvenc|videotoolbox|vaapi/i.test(r.encoderImplementation || '');
+      parts.push(cur.codec + (r.encoderImplementation ? (hw ? ' donanım' : ' yazılım') : ''));
+    }
+    if (p && r.framesEncoded > p.framesEncoded && r.qpSum != null && p.qpSum != null)
+      parts.push('QP ' + Math.round((r.qpSum - p.qpSum) / (r.framesEncoded - p.framesEncoded)));
     if (cur.rtt != null) parts.push(Math.round(cur.rtt) + ' ms');
     if (cur.relay) parts.push('aktarmalı');
-    const lim = cur.rtp.qualityLimitationReason;
+    const lim = r.qualityLimitationReason;
     if (lim === 'cpu') parts.push('işlemci sınırında');
     else if (lim === 'bandwidth') parts.push('bant genişliği sınırında');
     $('hStats').textContent = parts.join(' · ');
