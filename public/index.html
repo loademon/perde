@@ -219,7 +219,7 @@
         <label class="dim" for="sMode">İçerik</label>
         <select id="sMode"><option value="motion">Film, oyun</option><option value="detail">Yazı, masaüstü</option></select>
         <label class="dim" for="sCodec">Codec</label>
-        <select id="sCodec"><option value="auto">Otomatik</option></select>
+        <select id="sCodec"><option value="auto">Otomatik (önerilen)</option></select>
       </div>
     </section>
 
@@ -407,7 +407,14 @@ function runHost() {
   $('host').hidden = false;
   const preview = $('preview');
   const sel = { res: $('sRes'), fps: $('sFps'), rate: $('sRate'), mode: $('sMode'), codec: $('sCodec') };
-  const DEFAULTS = { res: '1080', fps: '60', rate: '12', mode: 'motion', codec: 'H264' };
+  const DEFAULTS = { res: '1080', fps: '60', rate: '12', mode: 'motion', codec: 'auto' };
+  const CFG_VERSION = 2;   // 2: codec varsayılanı H.264'ten Otomatik'e alındı; eski kayıtlı seçim bir kez sıfırlanır
+  // "Otomatik" sırası: yazılım kodlayıcılar önde. Chrome'un Windows'ta ekran kartı üzerinden çalışan H.264/H.265
+  // kodlayıcısı (D3D12VideoEncodeAccelerator) hareketli görüntüde bit hızını tutturamıyor: dev kareler üretip
+  // saniyede 2-4 kareye düşüyor, ardından aşırı sıkıştırıp görüntüyü kumlaştırıyor (RTX 5070, Chrome 158'de
+  // ağ olmadan ölçüldü). AV1 ve VP9 aynı görüntüde 50+ kare/sn ve donmasız. İzleyici bir codec'i
+  // çözemiyorsa anlaşma kendiliğinden sıradaki codec'e düşer.
+  const CODEC_RANK = ['AV1', 'VP9', 'VP8', 'H264', 'H265'];
 
   // Kilitli sunucuda anahtar girişle alınır; kilitsizde (yerel deneme) tarayıcı kendi anahtarını üretir.
   // nonce "Linki yenile" ile değişir: anahtar aynı kalır, izleme linki değişir.
@@ -451,6 +458,7 @@ function runHost() {
 
   let saved = {};
   try { saved = JSON.parse(load('perde.cfg') || '{}') || {}; } catch {}
+  if (saved.v !== CFG_VERSION) delete saved.codec;
   for (const k in sel) {
     const has = v => [...sel[k].options].some(o => o.value === v);
     const want = String(saved[k] ?? DEFAULTS[k]);
@@ -460,7 +468,7 @@ function runHost() {
 
   for (const k in sel) sel[k].onchange = async () => {
     const c = cfg();
-    save('perde.cfg', JSON.stringify({ res: sel.res.value, fps: sel.fps.value, rate: sel.rate.value, mode: sel.mode.value, codec: sel.codec.value }));
+    save('perde.cfg', JSON.stringify({ v: CFG_VERSION, res: sel.res.value, fps: sel.fps.value, rate: sel.rate.value, mode: sel.mode.value, codec: sel.codec.value }));
     if (!stream) return;
     if (k === 'codec') { callAll(); return; }   // codec değişimi yeniden anlaşma ister
     await shapeTrack(c);
@@ -500,13 +508,18 @@ function runHost() {
   }
 
   function preferCodec(transceiver, name) {
-    if (name === 'auto' || !transceiver.setCodecPreferences) return;
-    const want = 'video/' + name.toLowerCase();
+    if (!transceiver.setCodecPreferences) return;
+    const rank = c => {
+      const n = c.mimeType.split('/')[1].toUpperCase();
+      if (n === name) return -1;                       // elle seçilen codec en önde
+      const i = CODEC_RANK.indexOf(n);
+      return i < 0 ? CODEC_RANK.length : i;            // rtx, red, fec gibi yardımcılar sonda
+    };
     for (const side of [RTCRtpReceiver, RTCRtpSender]) {
       try {
         const codecs = side.getCapabilities('video').codecs.slice();
-        if (!codecs.some(c => c.mimeType.toLowerCase() === want)) continue;
-        codecs.sort((a, b) => (b.mimeType.toLowerCase() === want) - (a.mimeType.toLowerCase() === want));
+        if (name !== 'auto' && !codecs.some(c => rank(c) === -1)) continue;
+        codecs.sort((a, b) => rank(a) - rank(b));
         transceiver.setCodecPreferences(codecs);
         return;
       } catch (e) { console.warn('setCodecPreferences', e); }
