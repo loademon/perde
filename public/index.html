@@ -56,24 +56,90 @@
   p { margin: 0; }
   @media (max-width: 560px) { .rows { grid-template-columns: 1fr; gap: 4px; } .rows > span { margin-top: 8px; } }
 
-  /* ---------- İzleyici ---------- */
-  .viewer { position: fixed; inset: 0; background: #000; overflow: hidden; }
-  .viewer video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
-  .viewer.idle { cursor: none; }
-  .viewer .center { color: var(--dim); pointer-events: none; }
-  .unmute { position: absolute; inset: 0; margin: auto; width: 72px; height: 72px; border-radius: 50%; padding: 0; background: var(--fg); color: var(--bg); border: 0; display: grid; place-items: center; }
-  .unmute:hover { background: #d9d9d9; }
-  .unmute svg { width: 28px; height: 28px; }
-  .controls { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 6px; background: rgb(0 0 0 / .7);
-    padding: 8px max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); transition: opacity .2s; }
-  .viewer.idle .controls { opacity: 0; pointer-events: none; }
-  .controls .live { margin: 0 auto 0 4px; white-space: nowrap; }
-  .controls .stats { flex: 1; font-size: 12.5px; margin-left: 12px; }
-  .controls button { border: 0; padding: 6px; display: grid; place-items: center; }
-  .controls button:hover { background: rgb(255 255 255 / .12); }
+  /* ---------- İzleyici: sıradan bir video sitesi görünümü ---------- */
+  body.watch { background: #0f0f0f; color: #f1f1f1; font-family: Roboto, Arial, "Segoe UI", sans-serif; }
+  :where(.w) button { border: 0; background: none; padding: 0; border-radius: 0; }
+  .w-top { position: sticky; top: 0; z-index: 5; height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 16px; background: #0f0f0f; }
+  .w-left, .w-right { display: flex; align-items: center; gap: 8px; flex: none; }
+  .w-icon { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; }
+  .w-icon:hover { background: #272727; }
+  .w-icon svg { width: 24px; height: 24px; }
+  .w-logo { display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 19px; letter-spacing: -.6px; padding: 0 6px; }
+  .w-logo i { width: 26px; height: 26px; border-radius: 50%; background: #f1f1f1; display: grid; place-items: center; }
+  .w-logo i::after { content: ""; border-left: 9px solid #0f0f0f; border-top: 5.5px solid transparent; border-bottom: 5.5px solid transparent; margin-left: 3px; }
+  .w-search { flex: 0 1 640px; display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .w-search form { flex: 1; display: flex; min-width: 0; margin: 0; }
+  .w-search input { flex: 1; width: auto; height: 40px; background: #121212; border: 1px solid #303030; border-right: 0; border-radius: 40px 0 0 40px; padding: 0 16px; font: 400 16px Roboto, Arial, sans-serif; color: #f1f1f1; }
+  .w-search input::placeholder { color: #888; }
+  .w-go { width: 64px; height: 40px; background: #222; border: 1px solid #303030; border-radius: 0 40px 40px 0; display: grid; place-items: center; }
+  .w-mic { background: #272727; }
+  .w-create { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px 0 10px; border-radius: 18px; background: #272727; font-size: 14px; font-weight: 500; }
+  .w-create:hover { background: #3f3f3f; }
+  .w-avatar { width: 32px; height: 32px; border-radius: 50%; background: #5a6e7f; display: grid; place-items: center; font-size: 14px; font-weight: 500; margin-left: 8px; }
+
+  .w-page { display: flex; gap: 24px; padding: 24px 24px 48px; max-width: 1754px; margin: 0 auto; }
+  .w-main { flex: 1; min-width: 0; }
+  .w-side { width: 402px; flex: none; display: grid; gap: 8px; align-content: start; }
+
+  .player { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 12px; overflow: hidden; }
+  .player video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  .player.idle { cursor: none; }
+  .player:fullscreen { border-radius: 0; }
+  .p-msg { position: absolute; inset: 0; display: grid; place-content: center; color: #aaa; font-size: 14px; pointer-events: none; }
+  .p-spin { position: absolute; inset: 0; margin: auto; width: 48px; height: 48px; border: 4px solid rgb(255 255 255 / .2); border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .p-unmute { position: absolute; left: 12px; top: 12px; display: flex; align-items: center; gap: 8px; background: rgb(255 255 255 / .92); color: #0f0f0f; padding: 8px 14px 8px 10px; border-radius: 4px; font-size: 14px; font-weight: 500; }
+  .p-controls { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 12px; background: linear-gradient(transparent, rgb(0 0 0 / .72)); transition: opacity .2s; }
+  .player.idle .p-controls { opacity: 0; pointer-events: none; }
+  .p-bar { height: 3px; background: rgb(255 255 255 / .3); border-radius: 2px; }
+  .p-bar i { display: block; height: 100%; background: #f03; border-radius: 2px; }
+  .p-row { display: flex; align-items: center; gap: 2px; height: 48px; }
+  .p-btn { width: 44px; height: 40px; display: grid; place-items: center; border-radius: 6px; }
+  .p-btn:hover { background: rgb(255 255 255 / .1); }
+  .p-btn svg { width: 24px; height: 24px; }
+  .p-row input[type=range] { width: 64px; accent-color: #fff; }
+  .p-live { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; margin-left: 10px; white-space: nowrap; }
+  .p-live i { width: 6px; height: 6px; border-radius: 50%; background: #f03; }
+  .p-row .stats { margin-left: 14px; font-size: 12px; color: #ddd; }
+  .p-space { flex: 1; }
+
+  .w-title { font-size: 20px; line-height: 28px; font-weight: 700; margin: 12px 0 0; letter-spacing: 0; text-wrap: auto; }
+  .w-owner { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  .w-ch { width: 40px; height: 40px; flex: none; border-radius: 50%; background: #3d5a80; display: grid; place-items: center; font-weight: 500; }
+  .w-chname { font-size: 16px; font-weight: 500; line-height: 22px; }
+  .w-sub { font-size: 12px; line-height: 18px; color: #aaa; }
+  .w-pill { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 16px; border-radius: 18px; background: #272727; font-size: 14px; font-weight: 500; white-space: nowrap; }
+  .w-pill:hover { background: #3f3f3f; }
+  .w-pill svg { width: 22px; height: 22px; }
+  .w-pill.light { background: #f1f1f1; color: #0f0f0f; margin-left: 12px; }
+  .w-pill.light:hover { background: #d9d9d9; }
+  .w-actions { margin-left: auto; display: flex; gap: 8px; }
+  .w-seg { display: inline-flex; }
+  .w-seg .w-pill:first-child { border-radius: 18px 0 0 18px; box-shadow: inset -1px 0 #3f3f3f; }
+  .w-seg .w-pill:last-child { border-radius: 0 18px 18px 0; padding: 0 12px; }
+  .w-desc { margin-top: 12px; background: #272727; border-radius: 12px; padding: 12px; font-size: 14px; line-height: 20px; }
+  .w-desc b { font-weight: 500; }
+
+  .w-chips { display: flex; gap: 12px; overflow: hidden; margin-bottom: 8px; }
+  .w-chip { height: 32px; padding: 0 12px; border-radius: 8px; background: #272727; font-size: 14px; font-weight: 500; white-space: nowrap; }
+  .w-chip.on { background: #f1f1f1; color: #0f0f0f; }
+  .w-item { display: flex; gap: 8px; }
+  .w-thumb { position: relative; width: 168px; height: 94px; flex: none; border-radius: 8px; overflow: hidden; }
+  .w-thumb span { position: absolute; right: 4px; bottom: 4px; background: rgb(0 0 0 / .8); font-size: 12px; font-weight: 500; line-height: 16px; padding: 1px 4px; border-radius: 4px; }
+  .w-item h3 { font-size: 14px; line-height: 20px; font-weight: 500; margin: 0 0 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .w-item p { font-size: 12px; line-height: 18px; color: #aaa; }
+
   svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-  input[type=range] { width: 90px; padding: 0; border: 0; background: none; accent-color: #fff; }
-  @media (max-width: 480px) { input[type=range] { display: none; } }
+  @media (max-width: 1016px) {
+    .w-page { flex-direction: column; padding: 0 0 32px; gap: 16px; }
+    .w-main > :not(.player) { margin-left: 12px; margin-right: 12px; }
+    .player { border-radius: 0; }
+    .w-side { width: auto; padding: 0 12px; }
+    .w-search, .w-create { display: none; }
+    .w-actions { margin-left: 0; width: 100%; overflow: hidden; }
+  }
+  @media (max-width: 480px) { .p-row input[type=range] { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .p-spin { animation-duration: 3s; } }
 </style>
 </head>
 <body>
@@ -165,25 +231,72 @@
   </div>
 </main>
 
-<!-- İzleyici -->
-<main class="viewer" id="viewer" hidden>
-  <video id="screen" playsinline autoplay></video>
-  <div class="center" id="vMsg"></div>
-  <button class="unmute" id="unmuteBtn" hidden aria-label="Sesi aç">
-    <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>
-  </button>
-  <div class="controls" id="vControls" hidden>
-    <span class="live"><i class="dot on"></i>Canlı</span>
-    <span class="stats" id="vStats"></span>
-    <button id="muteBtn" aria-label="Ses">
-      <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path id="muteWaves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path id="muteCross" d="m16 9 5 6M21 9l-5 6" style="display:none"/></svg>
-    </button>
-    <input type="range" id="vol" min="0" max="1" step="0.01" value="1" aria-label="Ses düzeyi">
-    <button id="fsBtn" aria-label="Tam ekran">
-      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
-    </button>
+<!-- İzleyici: oynatıcı, sıradan bir video sitesi düzeninin içinde. Çevresindeki her şey dekor. -->
+<div class="w" id="viewer" hidden>
+  <header class="w-top">
+    <div class="w-left">
+      <button class="w-icon" aria-label="Menü"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      <a class="w-logo" id="wLogo"><i></i><span id="wBrand"></span></a>
+    </div>
+    <div class="w-search">
+      <form onsubmit="return false"><input placeholder="Ara" aria-label="Ara"><button class="w-go" type="button" aria-label="Ara"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button></form>
+      <button class="w-icon w-mic" aria-label="Sesle ara"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    </div>
+    <div class="w-right">
+      <button class="w-create"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Oluştur</button>
+      <button class="w-icon" aria-label="Bildirimler"><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg></button>
+      <div class="w-avatar" id="wAvatar"></div>
+    </div>
+  </header>
+
+  <div class="w-page">
+    <main class="w-main">
+      <div class="player" id="player">
+        <video id="screen" playsinline autoplay></video>
+        <div class="p-msg" id="vMsg"></div>
+        <div class="p-spin" id="vSpin" hidden></div>
+        <button class="p-unmute" id="unmuteBtn" hidden>
+          <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>Sesi aç
+        </button>
+        <div class="p-controls" id="vControls" hidden>
+          <div class="p-bar"><i></i></div>
+          <div class="p-row">
+            <button class="p-btn" id="playBtn" aria-label="Oynat / duraklat">
+              <svg viewBox="0 0 24 24"><path id="pauseIcon" d="M8 5v14M16 5v14"/><path id="playIcon" d="M7 4v16l13-8z" style="display:none"/></svg>
+            </button>
+            <button class="p-btn" id="muteBtn" aria-label="Ses">
+              <svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path id="muteWaves" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/><path id="muteCross" d="m16 9 5 6M21 9l-5 6" style="display:none"/></svg>
+            </button>
+            <input type="range" id="vol" min="0" max="1" step="0.01" value="1" aria-label="Ses düzeyi">
+            <span class="p-live"><i></i>Canlı</span>
+            <span class="stats" id="vStats"></span>
+            <span class="p-space"></span>
+            <button class="p-btn" aria-label="Ayarlar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>
+            <button class="p-btn" id="fsBtn" aria-label="Tam ekran"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <h1 class="w-title" id="wTitle"></h1>
+      <div class="w-owner">
+        <div class="w-ch" id="wChIcon"></div>
+        <div><div class="w-chname" id="wChName"></div><div class="w-sub" id="wChSub"></div></div>
+        <button class="w-pill light">Abone ol</button>
+        <div class="w-actions">
+          <span class="w-seg">
+            <button class="w-pill"><svg viewBox="0 0 24 24"><path d="M7 11v9H4v-9zM7 11l4-8a2 2 0 0 1 2 2v4h5a2 2 0 0 1 2 2.3l-1.2 7A2 2 0 0 1 16.8 20H7"/></svg><span id="wLikes"></span></button>
+            <button class="w-pill" aria-label="Beğenme"><svg viewBox="0 0 24 24"><path d="M17 13V4h3v9zM17 13l-4 8a2 2 0 0 1-2-2v-4H6a2 2 0 0 1-2-2.3l1.2-7A2 2 0 0 1 7.2 4H17"/></svg></button>
+          </span>
+          <button class="w-pill"><svg viewBox="0 0 24 24"><path d="M14 5l7 7-7 7v-4c-5 0-8 1.5-10 5 0-6 3-11 10-11z"/></svg>Paylaş</button>
+          <button class="w-pill"><svg viewBox="0 0 24 24"><path d="M6 4h12v17l-6-4-6 4z"/></svg>Kaydet</button>
+        </div>
+      </div>
+      <div class="w-desc" id="wDesc"></div>
+    </main>
+
+    <aside class="w-side" id="wSide"></aside>
   </div>
-</main>
+</div>
 
 <script>
 (() => {
@@ -665,8 +778,10 @@ function runHost() {
 /* ================= İZLEYİCİ ================= */
 
 function runViewer() {
-  const root = $('viewer'), video = $('screen');
-  root.hidden = false;
+  // root: oynatıcı kutusu (tam ekran, kontrollerin gizlenmesi). Sayfanın geri kalanı dekor.
+  const root = $('player'), video = $('screen');
+  dress();
+  $('viewer').hidden = false;
   const myId = rid(9);
   let sig = null, pc = null, sid = null, q = Promise.resolve();
   let welcomed = false, hostHere = false, statTimer = 0, prevStat = null, idleTimer = 0, state = 'waiting';
@@ -677,7 +792,9 @@ function runViewer() {
   function setState(s) {
     state = s;
     const live = s === 'live';
-    $('vMsg').hidden = live;
+    const busy = s === 'connecting';
+    $('vSpin').hidden = !busy;
+    $('vMsg').hidden = live || busy;
     $('vMsg').textContent = TEXT[s] || '';
     $('vControls').hidden = !live;
     if (!live) { $('unmuteBtn').hidden = true; root.classList.remove('idle'); }
@@ -840,6 +957,54 @@ function runViewer() {
     });
   }
 
+  /* --- dekor: oynatıcının çevresi sıradan bir video sitesi gibi görünür; hiçbiri işlevsel değil --- */
+  function dress() {
+    const BRAND = 'NimTube';
+    const title = 'Akşam kuşağı: sohbet, müzik ve biraz da oyun';
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+    document.body.classList.add('watch');
+    document.title = title + ' - ' + BRAND;
+    document.querySelector('meta[name="theme-color"]').content = '#0f0f0f';
+    const icon = el('link'); icon.rel = 'icon';
+    icon.href = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#f1f1f1"/><path d="M13 10v12l10-6z" fill="#0f0f0f"/></svg>');
+    document.head.append(icon);
+
+    $('wBrand').textContent = BRAND;
+    $('wTitle').textContent = title;
+    $('wChIcon').textContent = 'A';
+    $('wChName').textContent = 'Akşam Kuşağı';
+    $('wChSub').textContent = '18,6 B abone';
+    $('wLikes').textContent = '412';
+    $('wDesc').append(el('b', '', '236 kişi izliyor · Yayın 2 saat önce başladı'), el('div', '', 'Her akşam aynı saatte buradayız. Sohbete katılmayı ve kanala abone olmayı unutma.'));
+
+    const chips = el('div', 'w-chips');
+    ['Tümü', 'Canlı', 'Müzik', 'Sohbet', 'Son yüklenenler'].forEach((t, i) => chips.append(el('button', 'w-chip' + (i ? '' : ' on'), t)));
+    $('wSide').append(chips);
+    const LIST = [
+      ['Odaklanma müzikleri: 2 saat kesintisiz', 'Sessiz Oda', '1,2 Mn görüntüleme · 5 ay önce', '2:01:37'],
+      ['Excel’de pivot tablo, baştan sona', 'Ofis Notları', '342 B görüntüleme · 1 yıl önce', '24:18'],
+      ['Yağmurlu bir akşam şehir yürüyüşü', 'Adım Adım', '88 B görüntüleme · 3 hafta önce', '48:52'],
+      ['On dakikada domates soslu makarna', 'Mutfak Defteri', '129 B görüntüleme · 3 gün önce', '10:06'],
+      ['Haftalık planlama rutinim', 'Sade Hayat', '57 B görüntüleme · 2 ay önce', '14:33'],
+      ['Balkonda sebze yetiştirmek: ilk ay', 'Saksı Günlüğü', '21 B görüntüleme · 6 gün önce', '18:47'],
+      ['Evde kahve demleme rehberi', 'Fincan', '203 B görüntüleme · 8 ay önce', '12:29'],
+      ['Yeni başlayanlar için 20 dakika esneme', 'Her Sabah', '674 B görüntüleme · 2 yıl önce', '20:11'],
+      ['45 metrekare ev turu', 'Küçük Evler', '95 B görüntüleme · 1 ay önce', '16:02'],
+      ['Sunum hazırlarken yapılan beş hata', 'Ofis Notları', '46 B görüntüleme · 4 ay önce', '9:41'],
+      ['Sahil yolunda gün batımı sürüşü', 'Adım Adım', '31 B görüntüleme · 2 hafta önce', '35:20'],
+      ['Akşam yayını tekrarı: soru cevap', 'Akşam Kuşağı', '7,4 B görüntüleme · 4 gün önce', '1:42:08'],
+    ];
+    LIST.forEach(([name, channel, meta, len], i) => {
+      const item = el('div', 'w-item'), thumb = el('div', 'w-thumb'), text = el('div');
+      const hue = (i * 47 + 200) % 360;
+      thumb.style.background = 'linear-gradient(135deg, hsl(' + hue + ' 32% 30%), hsl(' + ((hue + 50) % 360) + ' 40% 13%))';
+      thumb.append(el('span', '', len));
+      text.append(el('h3', '', name), el('p', '', channel), el('p', '', meta));
+      item.append(thumb, text);
+      $('wSide').append(item);
+    });
+  }
+
   /* --- kontroller --- */
   function renderMute() {
     const off = video.muted || video.volume === 0;
@@ -854,6 +1019,12 @@ function runViewer() {
     renderMute();
     video.play().catch(() => {});
   }
+  function renderPlay() {
+    $('pauseIcon').style.display = video.paused ? 'none' : '';
+    $('playIcon').style.display = video.paused ? '' : 'none';
+  }
+  // Canlı akış: duraklatınca görüntü durur, yeniden oynatınca kaldığı yerden değil o andan sürer.
+  function togglePlay() { if (video.paused) video.play().catch(() => {}); else video.pause(); }
   function wake() {
     root.classList.remove('idle');
     clearTimeout(idleTimer);
@@ -869,13 +1040,18 @@ function runViewer() {
   $('muteBtn').onclick = () => { if (video.muted || !video.volume) unmute(); else { video.muted = true; renderMute(); } };
   $('vol').oninput = e => { video.volume = +e.target.value; video.muted = video.volume === 0; if (!video.muted) $('unmuteBtn').hidden = true; renderMute(); };
   $('fsBtn').onclick = toggleFs;
-  video.onclick = () => { if (!$('unmuteBtn').hidden) unmute(); };
+  $('playBtn').onclick = togglePlay;
+  video.onplay = video.onpause = renderPlay;
+  video.onclick = () => { if (!$('unmuteBtn').hidden) unmute(); else if (state === 'live') togglePlay(); };
   video.ondblclick = toggleFs;
   for (const ev of ['pointermove', 'pointerdown', 'keydown']) root.addEventListener(ev, wake, { passive: true });
+  root.addEventListener('pointerleave', () => { if (state === 'live' && !video.paused) root.classList.add('idle'); });
   document.addEventListener('keydown', e => {
-    if (state !== 'live') return;
+    if (state !== 'live' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;   // arama kutusuna yazarken kısayol yok
     const k = e.key.toLowerCase();
     if (k === 'f') toggleFs();
+    else if (k === 'k' || k === ' ') { e.preventDefault(); togglePlay(); }
     else if (k === 'm') $('muteBtn').click();
     else if (k === 'i') { $('vStats').hidden = !$('vStats').hidden; $('vStats').textContent = ''; }   // teknik bilgi
   });
